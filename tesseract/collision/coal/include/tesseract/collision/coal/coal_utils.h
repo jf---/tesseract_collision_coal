@@ -43,12 +43,14 @@
 #include <tesseract/common/macros.h>
 TESSERACT_COMMON_IGNORE_WARNINGS_PUSH
 #include <memory>
+#include <optional>
 #include <unordered_map>
 #include <unordered_set>
 #include <utility>
 #include <boost/functional/hash.hpp>
 #include <coal/broadphase/broadphase_collision_manager.h>
 #include <coal/collision.h>
+#include <coal/distance.h>
 TESSERACT_COMMON_IGNORE_WARNINGS_POP
 
 #include <tesseract/collision/types.h>
@@ -94,6 +96,9 @@ struct CollisionCacheEntry
   CastHullShape* pair_hull{ nullptr };
   /// The geometry the functor collides as its first object.
   const coal::CollisionGeometry* first_geometry{ nullptr };
+  /// Set at creation on a pair of one mesh and one shape when the manager answers CLOSEST through
+  /// coal::distance (ClosestQuery::DISTANCE); empty otherwise.
+  std::optional<coal::ComputeDistance> distance_functor{};
 };
 
 /** @brief Cache mapping collision object pairs to their precomputed collision functor and warm-start state */
@@ -600,6 +605,18 @@ bool needsCollisionCheck(const CollisionObjectWrapperBase* cd1,
  * guess, and, for the LEAF_BOX traversal, the leaf box test with break_distance at the contact threshold.
  */
 coal::CollisionRequest makePairCollisionRequest(const CoalQueryOptions& query_options);
+
+/**
+ * @brief The distance request that answers CLOSEST on a mesh-shape pair under ClosestQuery::DISTANCE.
+ * @details Signed distance on; distance_upper_bound = @p security_margin + the collision
+ * request's GJK tolerance (the bound the collision request uses); and the five GJK solver settings of the shared
+ * QueryRequest base copied from @p collision_request: gjk_variant, gjk_convergence_criterion,
+ * gjk_convergence_criterion_type, gjk_tolerance, gjk_max_iterations. The initial guess is not copied: the
+ * distance query starts GJK from the default guess, where the collision request starts it from the bounding
+ * volumes.
+ */
+coal::DistanceRequest makeClosestDistanceRequest(const coal::CollisionRequest& collision_request,
+                                                 double security_margin);
 
 struct ContactTestDataWrapper : ContactTestData
 {

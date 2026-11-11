@@ -1124,6 +1124,28 @@ coal::CollisionRequest makePairCollisionRequest(const CoalQueryOptions& query_op
   return col_request;
 }
 
+coal::DistanceRequest makeClosestDistanceRequest(const coal::CollisionRequest& collision_request,
+                                                 double security_margin)
+{
+  coal::DistanceRequest request;
+  request.enable_signed_distance = true;
+  request.distance_upper_bound = security_margin + collision_request.gjk_tolerance;
+  request.gjk_variant = collision_request.gjk_variant;
+  request.gjk_convergence_criterion = collision_request.gjk_convergence_criterion;
+  request.gjk_convergence_criterion_type = collision_request.gjk_convergence_criterion_type;
+  request.gjk_tolerance = collision_request.gjk_tolerance;
+  request.gjk_max_iterations = collision_request.gjk_max_iterations;
+  return request;
+}
+
+/// True for a pair of one mesh (a BVH) and one shape, the pairs whose CLOSEST the distance query answers
+static bool isMeshShapePair(const coal::CollisionGeometry& g1, const coal::CollisionGeometry& g2)
+{
+  const coal::OBJECT_TYPE t1 = g1.getObjectType();
+  const coal::OBJECT_TYPE t2 = g2.getObjectType();
+  return (t1 == coal::OT_BVH && t2 == coal::OT_GEOM) || (t1 == coal::OT_GEOM && t2 == coal::OT_BVH);
+}
+
 /// Build the cache entry of a collision object pair. @p cow1 and @p cow2 are the wrappers of @p co1 and
 /// @p co2; @p relative_cast is ContactTestDataWrapper::relative_cast and @p query_options its query_options.
 static CollisionCacheEntry makeCacheEntry(const coal::CollisionObject& co1,
@@ -1160,6 +1182,9 @@ static CollisionCacheEntry makeCacheEntry(const coal::CollisionObject& co1,
   entry.pair_hull = pair_hull;
   entry.sweeps_first = sweeps_first;
   entry.first_geometry = geometry1;
+  // A mesh-shape pair is never collided through a pair hull, which takes two swept objects.
+  if (query_options.closestQuery() == ClosestQuery::DISTANCE && isMeshShapePair(*geometry1, *geometry2))
+    entry.distance_functor.emplace(geometry1, geometry2);
   return entry;
 }
 
@@ -1224,6 +1249,61 @@ bool CollisionCallback::collide(coal::CollisionObject* o1, coal::CollisionObject
   cached_request.num_max_contacts = num_contacts;
   cached_request.security_margin = security_margin;
   cached_request.distance_upper_bound = security_margin + cached_request.gjk_tolerance;
+
+  if (entry.distance_functor.has_value() && cdata->req.type == ContactTestType::CLOSEST)
+  {
+    const coal::DistanceRequest dist_request = makeClosestDistanceRequest(cached_request, security_margin);
+    coal::DistanceResult dist_result;
+    (*entry.distance_functor)(co1->getTransform(), co2->getTransform(), dist_request, dist_result);
+
+    // No triangle below the bound leaves b1 unset (the root box test, or a traversal that found none). The
+    // reporting inequality is the as-built one: a contact at distance <= margin.
+    if (dist_result.b1 == coal::DistanceResult::NONE || dist_result.min_distance > security_margin)
+      return false;
+
+    // The triangle index is in b1 in either call order: for a shape-first pair coal::distance swaps o1/o2, the
+    // nearest points and the normal back to the call order, but not b1/b2. So the sides are ordered here: the
+    // mesh side carries b1, the shape side has no subshape.
+    const bool mesh_first = co1->collisionGeometryPtr()->getObjectType() == coal::OT_BVH;
+    const int co1_subshape = mesh_first ? dist_result.b1 : static_cast<int>(coal::DistanceResult::NONE);
+    const int co2_subshape = mesh_first ? static_cast<int>(coal::DistanceResult::NONE) : dist_result.b1;
+
+    const Eigen::Isometry3d& tf1 = cd1->getCollisionObjectsTransform();
+    const Eigen::Isometry3d& tf2 = cd2->getCollisionObjectsTransform();
+    const std::size_t idx0 = pair_swapped ? 1U : 0U;
+    const std::size_t idx1 = pair_swapped ? 0U : 1U;
+
+    static const ContactResult new_contact;
+    contact = new_contact;
+    contact.link_ids[0] = cd1->getLinkId();
+    contact.link_ids[1] = cd2->getLinkId();
+    contact.shape_id[0] = CollisionObjectWrapperBase::getShapeIndex(o1);
+    contact.shape_id[1] = CollisionObjectWrapperBase::getShapeIndex(o2);
+    contact.subshape_id[0] = getReportedSubshapeIndex(o1, pair_swapped ? co2_subshape : co1_subshape);
+    contact.subshape_id[1] = getReportedSubshapeIndex(o2, pair_swapped ? co1_subshape : co2_subshape);
+    contact.nearest_points[0] = dist_result.nearest_points[idx0];
+    contact.nearest_points[1] = dist_result.nearest_points[idx1];
+    contact.nearest_points_local[0] = applyInverse(tf1, contact.nearest_points[0]);
+    contact.nearest_points_local[1] = applyInverse(tf2, contact.nearest_points[1]);
+    contact.transform[0] = tf1;
+    contact.transform[1] = tf2;
+    contact.type_id[0] = cd1->getTypeID();
+    contact.type_id[1] = cd2->getTypeID();
+    contact.distance = dist_result.min_distance;
+    contact.normal = pair_swapped ? coal::Vec3s(-dist_result.normal) : dist_result.normal;
+
+    if (entry.is_cast)
+    {
+      const bool use_flat = !cdata->req.calculate_penetration;
+      populateContinuousCollisionFields(contact, o1, o2, *cd1, *cd2, use_flat);
+    }
+
+    const auto it = cdata->res->find(link_pair);
+    const bool found = (it != cdata->res->end() && !it->second.empty());
+    processResult(*cdata, contact, link_pair, security_margin, found);
+    return cdata->done;
+  }
+
 
   // Every pair without a pair hull pays this test and nothing else.
   std::optional<PairSweep> pair;
