@@ -373,11 +373,10 @@ void CoalCastBVHManager::setCollisionObjectsTransform(const tesseract::common::L
   auto cast_it = link2castcow_.find(id);
   if (cast_it != link2castcow_.end())
   {
-    requireSweepable(*cast_it->second);
+    requireSweepable(*cast_it->second, pose1, pose2);
     static_update_.clear();
     dynamic_update_.clear();
-    auto reg_it = link2cow_.find(id);
-    collectCastTransformUpdate(cast_it, reg_it, pose1, pose2);
+    collectDualPoseUpdate(cast_it, pose1, pose2);
     flushBatchUpdate();
   }
 }
@@ -393,26 +392,25 @@ void CoalCastBVHManager::setCollisionObjectsTransform(const tesseract::common::L
   // Refused before anything is written, so a refusal leaves every link of the batch as it was.
   for (const auto& [id, tf1] : pose1)
   {
-    auto cast_it = link2castcow_.find(id);
-    if (cast_it != link2castcow_.end())
-      requireSweepable(*cast_it->second);
-  }
-
-  static_update_.clear();
-  dynamic_update_.clear();
-  for (const auto& [id, tf1] : pose1)
-  {
     auto it2 = pose2.find(id);
     if (it2 == pose2.end())
       throw std::runtime_error("CoalCastBVHManager, setCollisionObjectsTransform received a start pose for link '" +
                                id.name() + "' with no matching end pose!");
 
     auto cast_it = link2castcow_.find(id);
+    if (cast_it != link2castcow_.end())
+      requireSweepable(*cast_it->second, tf1, it2->second);
+  }
+
+  static_update_.clear();
+  dynamic_update_.clear();
+  for (const auto& [id, tf1] : pose1)
+  {
+    auto cast_it = link2castcow_.find(id);
     if (cast_it == link2castcow_.end())
       continue;
 
-    auto reg_it = link2cow_.find(id);
-    collectCastTransformUpdate(cast_it, reg_it, tf1, it2->second);
+    collectDualPoseUpdate(cast_it, tf1, pose2.at(id));
   }
   flushBatchUpdate();
 }
@@ -445,11 +443,11 @@ void CoalCastBVHManager::setCollisionObjectsTransform(const std::vector<tesserac
                              std::to_string(pose2.size()) + " end poses!");
 
   // Refused before anything is written, so a refusal leaves every link of the batch as it was.
-  for (const auto& id : ids)
+  for (std::size_t i = 0; i < ids.size(); ++i)
   {
-    auto cast_it = link2castcow_.find(id);
+    auto cast_it = link2castcow_.find(ids[i]);
     if (cast_it != link2castcow_.end())
-      requireSweepable(*cast_it->second);
+      requireSweepable(*cast_it->second, pose1[i], pose2[i]);
   }
 
   static_update_.clear();
@@ -460,8 +458,7 @@ void CoalCastBVHManager::setCollisionObjectsTransform(const std::vector<tesserac
     if (cast_it == link2castcow_.end())
       continue;
 
-    auto reg_it = link2cow_.find(ids[i]);
-    collectCastTransformUpdate(cast_it, reg_it, pose1[i], pose2[i]);
+    collectDualPoseUpdate(cast_it, pose1[i], pose2[i]);
   }
   flushBatchUpdate();
 }
@@ -673,10 +670,31 @@ void CoalCastBVHManager::appendCastBroadphaseUpdate(CastCOW& cast_cow)
     cast_cow.appendCollisionObjectsRaw(dynamic_update_);
 }
 
-void CoalCastBVHManager::requireSweepable(const CastCOW& cast_cow)
+void CoalCastBVHManager::requireSweepable(const CastCOW& cast_cow,
+                                          const Eigen::Isometry3d& pose1,
+                                          const Eigen::Isometry3d& pose2)
 {
-  if (isActiveUncast(cast_cow))
+  // Exact: Eigen's == compares every coefficient bit for bit, which is what the environment's same-object call
+  // satisfies and what any real motion, however small, does not.
+  if (isActiveUncast(cast_cow) && pose1.matrix() != pose2.matrix())
     throwNoSweptForm(cast_cow.getLinkId());
+}
+
+void CoalCastBVHManager::collectDualPoseUpdate(Link2CastCOW::iterator cast_it,
+                                               const Eigen::Isometry3d& pose1,
+                                               const Eigen::Isometry3d& pose2)
+{
+  // Every link in link2castcow_ has a mate in link2cow_; both add paths write the two maps together.
+  auto reg_it = link2cow_.find(cast_it->first);
+  assert(reg_it != link2cow_.end());
+
+  if (isActiveUncast(*cast_it->second))
+  {
+    collectTransformUpdate(reg_it, pose1);
+    return;
+  }
+
+  collectCastTransformUpdate(cast_it, reg_it, pose1, pose2);
 }
 
 bool CoalCastBVHManager::collectRegularTransformUpdate(COW& reg_cow,
@@ -733,7 +751,8 @@ void CoalCastBVHManager::collectCastTransformUpdate(Link2CastCOW::iterator cast_
   // Publish the regular object before the early return below: for a static link it is what static_manager_
   // holds. Its GJK generation follows whether it changed, which is what the helper reports - whether the
   // cast wrapper changed is a separate question, and one the static path never publishes.
-  // A cast transform on an active link with no swept form is refused by the callers, before any write.
+  // An active link with no swept form never reaches here: collectDualPoseUpdate routes its (equal-pose) update to
+  // the single-pose path, and requireSweepable refuses any other.
   assert(!isActiveUncast(*cow));
 
   if (reg_it != link2cow_.end())

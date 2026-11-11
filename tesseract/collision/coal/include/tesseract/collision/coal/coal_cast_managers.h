@@ -319,9 +319,13 @@ private:
    *  @see appendRegularBroadphaseUpdate for the registration rule both helpers encode. */
   void appendCastBroadphaseUpdate(CastCOW& cast_cow);
 
-  /** @brief Throw, naming the link, when a cast transform is asked of an active link with no swept form.
-   *  Callers run it over a whole batch before writing any of it, so a refusal changes nothing. */
-  static void requireSweepable(const CastCOW& cast_cow);
+  /** @brief Throw, naming the link, when a sweep between two distinct poses is asked of an active link with no
+   *  swept form. Callers run it over a whole batch before writing any of it, so a refusal changes nothing.
+   *
+   *  Two poses that are exactly equal ask for no sweep, and pass: the environment applies a state to a continuous
+   *  manager by passing each active link's one pose as both ends (the same object twice), so equality is exact,
+   *  bit for bit. A tolerance would also pass a small real motion and silently drop it. */
+  static void requireSweepable(const CastCOW& cast_cow, const Eigen::Isometry3d& pose1, const Eigen::Isometry3d& pose2);
 
   /** @brief Publish a link's new pose to its regular wrapper, and to the broadphase if it holds it.
    *
@@ -336,6 +340,16 @@ private:
   /** @brief Collect a single link's transform update into the batch update vectors.
    *  Bumps the COW's GJK generation counter whenever anything was rewritten. */
   void collectTransformUpdate(Link2COW::iterator it, const Eigen::Isometry3d& pose);
+
+  /** @brief Collect a single link's dual-pose update into the batch update vectors.
+   *
+   *  An active link with no swept form takes it as the single-pose update to @p pose1 and stays unswept;
+   *  requireSweepable has already refused it unless the two poses are equal. Every other link takes the cast
+   *  update.
+   *  @param cast_it Iterator into link2castcow_ for the link to update */
+  void collectDualPoseUpdate(Link2CastCOW::iterator cast_it,
+                             const Eigen::Isometry3d& pose1,
+                             const Eigen::Isometry3d& pose2);
 
   /** @brief Collect a single link's cast transform update into the batch update vectors.
    *  Updates cast shape swept volumes, world transforms, and appends to broadphase

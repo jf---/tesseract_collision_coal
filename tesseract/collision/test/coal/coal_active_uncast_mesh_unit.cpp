@@ -197,9 +197,6 @@ TEST_F(ActiveUncastMeshUnit, CastTransformOnTheMeshIsANamedError)  // NOLINT
 
   EXPECT_TRUE(throwsNaming([&] { checker_.setCollisionObjectsTransform("plate_link", pose1, pose2); }, "plate_link"));
 
-  // Equal poses are still a cast transform: refused, not read as "no sweep".
-  EXPECT_TRUE(throwsNaming([&] { checker_.setCollisionObjectsTransform("plate_link", pose1, pose1); }, "plate_link"));
-
   tesseract::common::LinkIdTransformMap map1{ { "box_link", boxPoseAboveThePlate() }, { "plate_link", pose1 } };
   tesseract::common::LinkIdTransformMap map2{ { "box_link", boxPoseAboveThePlate() }, { "plate_link", pose2 } };
   EXPECT_TRUE(throwsNaming([&] { checker_.setCollisionObjectsTransform(map1, map2); }, "plate_link"));
@@ -220,7 +217,7 @@ TEST_F(ActiveUncastMeshUnit, RefusedCastTransformLeavesTheManagerUntouched)  // 
   box_far.translation().x() += 2.0;
   const std::vector<LinkId> ids{ "box_link", "plate_link" };
   const tesseract::common::VectorIsometry3d poses1{ box_far, platePoseClearOfTheBox() };
-  const tesseract::common::VectorIsometry3d poses2{ box_far, platePoseClearOfTheBox() };
+  const tesseract::common::VectorIsometry3d poses2{ box_far, Eigen::Isometry3d::Identity() };
   EXPECT_THROW(checker_.setCollisionObjectsTransform(ids, poses1, poses2), std::runtime_error);  // NOLINT
 
   EXPECT_TRUE(checker_.getCollisionObjectsTransform("box_link").isApprox(boxPoseAboveThePlate()));
@@ -372,6 +369,123 @@ TEST_F(ActiveUncastMeshUnit, BulkAddOfAMeshNamedActive)  // NOLINT
   const ContactResultMap result = contactAll(checker_);
   expectBoxPlateContactAtTheGap(result);
   EXPECT_EQ(result.size(), 1U);
+}
+
+/// @p pose moved by one picometre along x: a real motion, far below any tolerance a comparison could use.
+static Eigen::Isometry3d nudgedByOnePicometre(const Eigen::Isometry3d& pose)
+{
+  Eigen::Isometry3d nudged = pose;
+  nudged.translation().x() += 1e-12;
+  return nudged;
+}
+
+TEST_F(ActiveUncastMeshUnit, EqualPosesOnTheMeshAreASinglePoseUpdate)  // NOLINT
+{
+  // The environment applies a state to a continuous manager by sweeping each active link from its pose to that
+  // same pose. On a link with no swept form that is a single-pose update: applied, no throw, still unswept.
+  checker_.setActiveCollisionObjects({ "plate_link", "box_link" });
+  const Eigen::Isometry3d clear = platePoseClearOfTheBox();
+  const Eigen::Isometry3d at_origin = Eigen::Isometry3d::Identity();
+
+  EXPECT_NO_THROW(checker_.setCollisionObjectsTransform("plate_link", clear, clear));  // NOLINT
+  EXPECT_TRUE(contactAll(checker_).empty());
+  EXPECT_NO_THROW(checker_.setCollisionObjectsTransform("plate_link", at_origin, at_origin));  // NOLINT
+  expectBoxPlateContactAtTheGap(contactAll(checker_));
+
+  const tesseract::common::LinkIdTransformMap map_clear{ { "plate_link", clear } };
+  EXPECT_NO_THROW(checker_.setCollisionObjectsTransform(map_clear, map_clear));  // NOLINT
+  EXPECT_TRUE(contactAll(checker_).empty());
+
+  const std::vector<LinkId> ids{ "plate_link" };
+  const tesseract::common::VectorIsometry3d poses{ at_origin };
+  EXPECT_NO_THROW(checker_.setCollisionObjectsTransform(ids, poses, poses));  // NOLINT
+  expectBoxPlateContactAtTheGap(contactAll(checker_));
+
+  EXPECT_TRUE(castCowNeedsSweptBuild(*checker_.getCastCollisionObject("plate_link")));
+}
+
+TEST_F(ActiveUncastMeshUnit, PosesOnePicometreApartAreANamedError)  // NOLINT
+{
+  // Equality is exact: a motion of any size asks for a sweep the mesh does not have, and is refused rather than
+  // dropped.
+  checker_.setActiveCollisionObjects({ "plate_link", "box_link" });
+  const Eigen::Isometry3d pose1 = Eigen::Isometry3d::Identity();
+  const Eigen::Isometry3d pose2 = nudgedByOnePicometre(pose1);
+  ASSERT_FALSE(pose1.matrix() == pose2.matrix());
+
+  EXPECT_TRUE(throwsNaming([&] { checker_.setCollisionObjectsTransform("plate_link", pose1, pose2); }, "plate_link"));
+
+  const tesseract::common::LinkIdTransformMap map1{ { "box_link", boxPoseAboveThePlate() }, { "plate_link", pose1 } };
+  const tesseract::common::LinkIdTransformMap map2{ { "box_link", boxPoseAboveThePlate() }, { "plate_link", pose2 } };
+  EXPECT_TRUE(throwsNaming([&] { checker_.setCollisionObjectsTransform(map1, map2); }, "plate_link"));
+
+  const std::vector<LinkId> ids{ "box_link", "plate_link" };
+  const tesseract::common::VectorIsometry3d poses1{ boxPoseAboveThePlate(), pose1 };
+  const tesseract::common::VectorIsometry3d poses2{ boxPoseAboveThePlate(), pose2 };
+  EXPECT_TRUE(throwsNaming([&] { checker_.setCollisionObjectsTransform(ids, poses1, poses2); }, "plate_link"));
+}
+
+TEST_F(ActiveUncastMeshUnit, BatchSweepsThePrimitiveAndLeavesTheMeshUnswept)  // NOLINT
+{
+  // One batch: the box swept from clear of the plate to GAP_M above it, the mesh at equal poses. The contact
+  // exists only through the box's sweep (its start pose is 2 m away), and moving the mesh clear in the same kind
+  // of batch removes it, so both halves of the batch were applied.
+  checker_.setActiveCollisionObjects({ "plate_link", "box_link" });
+  Eigen::Isometry3d box_start = boxPoseAboveThePlate();
+  box_start.translation().x() += 2.0;
+  const Eigen::Isometry3d at_origin = Eigen::Isometry3d::Identity();
+  const Eigen::Isometry3d clear = platePoseClearOfTheBox();
+
+  const std::vector<LinkId> ids{ "box_link", "plate_link" };
+  const tesseract::common::VectorIsometry3d poses1{ box_start, at_origin };
+  const tesseract::common::VectorIsometry3d poses2{ boxPoseAboveThePlate(), at_origin };
+  EXPECT_NO_THROW(checker_.setCollisionObjectsTransform(ids, poses1, poses2));  // NOLINT
+
+  ContactResultMap result = contactAll(checker_);
+  auto it = result.find(BOX_PLATE);
+  ASSERT_NE(it, result.end());
+  ASSERT_FALSE(it->second.empty());
+  EXPECT_NEAR(it->second.front().distance, GAP_M, DISTANCE_TOL_M);
+  EXPECT_FALSE(castCowNeedsSweptBuild(*checker_.getCastCollisionObject("box_link")));
+  EXPECT_TRUE(castCowNeedsSweptBuild(*checker_.getCastCollisionObject("plate_link")));
+
+  const tesseract::common::LinkIdTransformMap map1{ { "box_link", box_start }, { "plate_link", clear } };
+  const tesseract::common::LinkIdTransformMap map2{ { "box_link", boxPoseAboveThePlate() }, { "plate_link", clear } };
+  EXPECT_NO_THROW(checker_.setCollisionObjectsTransform(map1, map2));  // NOLINT
+  EXPECT_TRUE(contactAll(checker_).empty());
+
+  // Back at the origin through the map: the sweep reaches the plate again.
+  const tesseract::common::LinkIdTransformMap map3{ { "box_link", box_start }, { "plate_link", at_origin } };
+  const tesseract::common::LinkIdTransformMap map4{ { "box_link", boxPoseAboveThePlate() },
+                                                    { "plate_link", at_origin } };
+  EXPECT_NO_THROW(checker_.setCollisionObjectsTransform(map3, map4));  // NOLINT
+  result = contactAll(checker_);
+  it = result.find(BOX_PLATE);
+  ASSERT_NE(it, result.end());
+  EXPECT_NEAR(it->second.front().distance, GAP_M, DISTANCE_TOL_M);
+  EXPECT_TRUE(castCowNeedsSweptBuild(*checker_.getCastCollisionObject("plate_link")));
+}
+
+TEST_F(ActiveUncastMeshUnit, CloneTakesEqualPosesAndRefusesDistinctOnes)  // NOLINT
+{
+  checker_.setActiveCollisionObjects({ "plate_link", "box_link" });
+
+  auto clone = checker_.clone();
+  auto* cast_clone = dynamic_cast<CoalCastBVHManager*>(clone.get());
+  ASSERT_NE(cast_clone, nullptr);
+
+  const Eigen::Isometry3d clear = platePoseClearOfTheBox();
+  EXPECT_NO_THROW(cast_clone->setCollisionObjectsTransform("plate_link", clear, clear));  // NOLINT
+  EXPECT_TRUE(contactAll(*cast_clone).empty());
+  const std::vector<LinkId> ids{ "plate_link" };
+  const tesseract::common::VectorIsometry3d poses{ Eigen::Isometry3d::Identity() };
+  EXPECT_NO_THROW(cast_clone->setCollisionObjectsTransform(ids, poses, poses));  // NOLINT
+  expectBoxPlateContactAtTheGap(contactAll(*cast_clone));
+  EXPECT_TRUE(castCowNeedsSweptBuild(*cast_clone->getCastCollisionObject("plate_link")));
+
+  EXPECT_TRUE(
+      throwsNaming([&] { cast_clone->setCollisionObjectsTransform("plate_link", clear, nudgedByOnePicometre(clear)); },
+                   "plate_link"));
 }
 
 int main(int argc, char** argv)
