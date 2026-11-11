@@ -48,6 +48,7 @@ TESSERACT_COMMON_IGNORE_WARNINGS_PUSH
 #include <coal/shape/convex.h>
 #include <coal/data_types.h>
 #include <coal/octree.h>
+#include <coal/internal/traversal_stats.h>
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -62,6 +63,7 @@ TESSERACT_COMMON_IGNORE_WARNINGS_POP
 
 #include <tesseract/common/logging.h>
 #include <tesseract/common/utils.h>
+#include <tesseract/collision/narrowphase_stats.h>
 #include <tesseract/collision/coal/coal_utils.h>
 #include <tesseract/collision/coal/coal_collision_geometry_cache.h>
 #include <tesseract/collision/coal/coal_casthullshape.h>
@@ -1138,6 +1140,20 @@ coal::DistanceRequest makeClosestDistanceRequest(const coal::CollisionRequest& c
   return request;
 }
 
+/**
+ * @brief Adds one functor call's narrowphase work to the collision core's per-thread totals (R23).
+ * @details Coal counts its own leaf and box tests in its traversal; the delta across the call is added to the core
+ * totals. A pair with no traversal (two shapes, CastHullShape included) is one primitive test.
+ */
+static void addCallNarrowphaseStats(const coal::TraversalStats& before, bool multi_leaf)
+{
+  const coal::TraversalStats& after = coal::traversalStats();
+  tesseract::collision::addNarrowphaseStats(
+      { after.leaf_tests - before.leaf_tests, 0, after.box_tests - before.box_tests });
+  if (!multi_leaf)
+    tesseract::collision::countPrimitiveTest();
+}
+
 /// True for a pair of one mesh (a BVH) and one shape, the pairs whose CLOSEST the distance query answers
 static bool isMeshShapePair(const coal::CollisionGeometry& g1, const coal::CollisionGeometry& g2)
 {
@@ -1254,7 +1270,9 @@ bool CollisionCallback::collide(coal::CollisionObject* o1, coal::CollisionObject
   {
     const coal::DistanceRequest dist_request = makeClosestDistanceRequest(cached_request, security_margin);
     coal::DistanceResult dist_result;
+    const coal::TraversalStats dist_before = coal::traversalStats();
     (*entry.distance_functor)(co1->getTransform(), co2->getTransform(), dist_request, dist_result);
+    addCallNarrowphaseStats(dist_before, entry.multi_leaf);
 
     // No triangle below the bound leaves b1 unset (the root box test, or a traversal that found none). The
     // reporting inequality is the as-built one: a contact at distance <= margin.
@@ -1327,7 +1345,9 @@ bool CollisionCallback::collide(coal::CollisionObject* o1, coal::CollisionObject
   col_result = new_col_result;
 
   // Both objects sit at their start poses: a swept pair's motion is all in its hull.
+  const coal::TraversalStats col_before = coal::traversalStats();
   entry.functor(co1->getTransform(), co2->getTransform(), cached_request, col_result);
+  addCallNarrowphaseStats(col_before, entry.multi_leaf);
 
   // Warm-start: cache the GJK/EPA result for the next call on this pair.
   // The cached separating direction (NoCollision) or penetration vector (EPA)
