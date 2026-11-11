@@ -32,13 +32,19 @@ namespace tesseract::collision::tesseract_collision_coal
 /**
  * @brief Factory for discrete (single-pose) collision checking.
  * @details
- * This factory takes no configuration.
+ * The config and its parameters shown below are optional.
+ * The values shown below are the defaults that will be used.
+ * closest_query: collide | distance. collision_traversal: as_built | leaf_box.
+ * distance together with leaf_box is refused at creation.
  *
  * Example Yaml Config:
  *
  *    plugins:
  *      CoalDiscreteBVHManager:
  *        class: CoalDiscreteBVHManagerFactory
+ *        config:
+ *          closest_query: collide
+ *          collision_traversal: as_built
  */
 class CoalDiscreteBVHManagerFactory : public DiscreteContactManagerFactory
 {
@@ -64,6 +70,8 @@ protected:
  *        config:
  *          d_arc_compensation: false
  *          relative_cast: true
+ *          closest_query: collide
+ *          collision_traversal: as_built
  *
  * `d_arc_compensation` pads every swept hull by the arc sagitta of its rotation: a moving link's hull by
  * that of the link's turn in the world, and under relative cast the hull of a pair of two moving links by
@@ -75,6 +83,8 @@ protected:
  * `d_arc_compensation` on, `false` is conservative for two links each moved by a single joint, which `true`
  * is not, and CoalCastBVHManager states where each reads too far. Two entries of this factory with different
  * configs give both, selected by name. See kDefaultRelativeCast.
+ *
+ * closest_query and collision_traversal take the values listed on CoalDiscreteBVHManagerFactory.
  */
 class CoalCastBVHManagerFactory : public ContinuousContactManagerFactory
 {

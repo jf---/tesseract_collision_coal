@@ -13,6 +13,7 @@ add_library(
   src/coal_collision_object_wrapper.cpp
   src/coal_d_arc.cpp
   src/coal_discrete_managers.cpp
+  src/coal_query_options.cpp
   src/coal_utils.cpp)
 target_link_libraries(
   ${PROJECT_NAME}_coal

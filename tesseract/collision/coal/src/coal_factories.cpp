@@ -32,13 +32,46 @@
 
 namespace
 {
-/** @brief The keys CoalCastBVHManagerFactory accepts; the schema and createImpl must agree on them */
+/** @brief The cast-only keys; the schema and createImpl must agree on them */
 constexpr const char* kDArcCompensationKey = "d_arc_compensation";
 constexpr const char* kRelativeCastKey = "relative_cast";
 
+using tesseract::collision::tesseract_collision_coal::ClosestQuery;
+using tesseract::collision::tesseract_collision_coal::CoalQueryOptions;
+using tesseract::collision::tesseract_collision_coal::CollisionTraversal;
+using tesseract::collision::tesseract_collision_coal::kClosestQueryKey;
+using tesseract::collision::tesseract_collision_coal::kCollisionTraversalKey;
+using tesseract::collision::tesseract_collision_coal::toName;
+
+/** @brief The query option keys both factories accept, with their defaults and allowed values */
+tesseract::common::PropertyTree coalQueryOptionsSchema()
+{
+  // clang-format off
+  return tesseract::common::PropertyTreeBuilder()
+      .attribute(tesseract::common::property_attribute::TYPE, tesseract::common::property_type::CONTAINER)
+      .string(kClosestQueryKey)
+          .doc("How a CLOSEST request is answered on a mesh-shape pair: collide (as built) or distance")
+          .defaultVal(toName(ClosestQuery::COLLIDE))
+          .enumValues({ std::string(toName(ClosestQuery::COLLIDE)), std::string(toName(ClosestQuery::DISTANCE)) })
+          .done()
+      .string(kCollisionTraversalKey)
+          .doc("Collision traversal of every per-pair collision request: as_built or leaf_box (ablation)")
+          .defaultVal(toName(CollisionTraversal::AS_BUILT))
+          .enumValues({ std::string(toName(CollisionTraversal::AS_BUILT)),
+                        std::string(toName(CollisionTraversal::LEAF_BOX)) })
+          .done()
+      .build();
+  // clang-format on
+}
+
 tesseract::common::PropertyTree coalDiscreteBVHManagerFactorySchema()
 {
-  return tesseract::common::PropertyTreeBuilder().build();
+  // clang-format off
+  return tesseract::common::PropertyTreeBuilder()
+      .attribute(tesseract::common::property_attribute::TYPE, tesseract::common::property_type::CONTAINER)
+      .compose(coalQueryOptionsSchema())
+      .build();
+  // clang-format on
 }
 
 tesseract::common::PropertyTree coalCastBVHManagerFactorySchema()
@@ -52,8 +85,25 @@ tesseract::common::PropertyTree coalCastBVHManagerFactorySchema()
       .boolean(kRelativeCastKey)
           .defaultVal(tesseract::collision::tesseract_collision_coal::kDefaultRelativeCast)
           .done()
+      .compose(coalQueryOptionsSchema())
       .build();
   // clang-format on
+}
+
+/** @brief A string config value, or the given default when the config leaves the schema default unapplied */
+std::string configString(const tesseract::common::PropertyTree& config, std::string_view key, std::string_view fallback)
+{
+  if (const auto* value = config.find(key); value != nullptr && !value->isNull())
+    return value->as<std::string>();
+  return std::string(fallback);
+}
+
+/** @throws CoalQueryOptionsError naming the key and value of an unknown value, or of a refused combination */
+CoalQueryOptions parseQueryOptions(const tesseract::common::PropertyTree& config)
+{
+  return CoalQueryOptions::fromNames(
+      configString(config, kClosestQueryKey, toName(ClosestQuery::COLLIDE)),
+      configString(config, kCollisionTraversalKey, toName(CollisionTraversal::AS_BUILT)));
 }
 }  // namespace
 
@@ -67,10 +117,9 @@ tesseract::common::PropertyTree CoalDiscreteBVHManagerFactory::schema() const
 tesseract::common::PropertyTree CoalCastBVHManagerFactory::schema() const { return coalCastBVHManagerFactorySchema(); }
 
 std::unique_ptr<tesseract::collision::DiscreteContactManager>
-CoalDiscreteBVHManagerFactory::createImpl(const std::string& name,
-                                          const tesseract::common::PropertyTree& /*config*/) const
+CoalDiscreteBVHManagerFactory::createImpl(const std::string& name, const tesseract::common::PropertyTree& config) const
 {
-  return std::make_unique<CoalDiscreteBVHManager>(name);
+  return std::make_unique<CoalDiscreteBVHManager>(name, parseQueryOptions(config));
 }
 
 std::unique_ptr<tesseract::collision::ContinuousContactManager>
@@ -85,7 +134,7 @@ CoalCastBVHManagerFactory::createImpl(const std::string& name, const tesseract::
   if (const auto* value = config.find(kRelativeCastKey); value != nullptr && !value->isNull())
     relative_cast = value->as<bool>();
 
-  return std::make_unique<CoalCastBVHManager>(name, d_arc_compensation, relative_cast);
+  return std::make_unique<CoalCastBVHManager>(name, d_arc_compensation, relative_cast, parseQueryOptions(config));
 }
 
 PLUGIN_ANCHOR_IMPL(CoalFactoriesAnchor)  // LCOV_EXCL_LINE

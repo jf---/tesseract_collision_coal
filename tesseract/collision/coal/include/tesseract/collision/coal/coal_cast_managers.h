@@ -131,7 +131,8 @@ public:
 
   explicit CoalCastBVHManager(std::string name = "CoalCastBVHManager",
                               bool d_arc_compensation = kDefaultDArcCompensation,
-                              bool relative_cast = kDefaultRelativeCast);
+                              bool relative_cast = kDefaultRelativeCast,
+                              CoalQueryOptions query_options = CoalQueryOptions());
   ~CoalCastBVHManager() override = default;
   CoalCastBVHManager(const CoalCastBVHManager&) = delete;
   CoalCastBVHManager& operator=(const CoalCastBVHManager&) = delete;
@@ -153,6 +154,9 @@ public:
   std::string getName() const override final;
 
   ContinuousContactManager::UPtr clone() const override final;
+
+  /** @brief The query options every contact test of this manager runs with */
+  const CoalQueryOptions& getQueryOptions() const { return contact_test_data_.query_options; }
 
   bool addCollisionObject(const tesseract::common::LinkId& id,
                           const int& mask_id,

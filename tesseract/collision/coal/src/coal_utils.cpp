@@ -1101,13 +1101,37 @@ bool pairSweepsFirst(coal::Scalar size1, coal::Scalar size2, const std::string& 
   return size1 < size2 || (!(size2 < size1) && link1 > link2);
 }
 
+coal::CollisionRequest makePairCollisionRequest(const CoalQueryOptions& query_options)
+{
+  coal::CollisionRequest col_request;
+  // NesterovAcceleration + DualityGap/Relative for both cast and discrete pairs.
+  // PolyakAcceleration fails cast sphere-sphere contact accuracy (compared to Bullet) regardless of
+  // criterion. DualityGap/Absolute with Nesterov misses collisions on CastHullShape.
+  col_request.gjk_variant = coal::GJKVariant::NesterovAcceleration;
+  col_request.gjk_convergence_criterion = coal::GJKConvergenceCriterion::DualityGap;
+  col_request.gjk_convergence_criterion_type = coal::GJKConvergenceCriterionType::Relative;
+  // Stated here rather than left to the staleness branch of CollisionCallback::collide, so that a pair's
+  // guess mode does not depend on that branch having run. Coal constructs a request with a single constant
+  // direction, which every leaf of a multi-leaf pair would then share.
+  col_request.gjk_initial_guess = coal::BoundingVolumeGuess;
+  if (query_options.collisionTraversal() == CollisionTraversal::LEAF_BOX)
+  {
+    // Ablation (coal-leafbox): box-test each leaf before its triangle test, and prune a box pair once its
+    // separating-axis gap exceeds the contact threshold instead of Coal's 1 mm default break distance.
+    col_request.test_leaf_bv = true;
+    col_request.break_distance = col_request.collision_distance_threshold;
+  }
+  return col_request;
+}
+
 /// Build the cache entry of a collision object pair. @p cow1 and @p cow2 are the wrappers of @p co1 and
-/// @p co2; @p relative_cast is ContactTestDataWrapper::relative_cast.
+/// @p co2; @p relative_cast is ContactTestDataWrapper::relative_cast and @p query_options its query_options.
 static CollisionCacheEntry makeCacheEntry(const coal::CollisionObject& co1,
                                           const coal::CollisionObject& co2,
                                           const CollisionObjectWrapperBase& cow1,
                                           const CollisionObjectWrapperBase& cow2,
-                                          bool relative_cast)
+                                          bool relative_cast,
+                                          const CoalQueryOptions& query_options)
 {
   const auto* hull1 = dynamic_cast<const CastHullShape*>(co1.collisionGeometryPtr());
   const auto* hull2 = dynamic_cast<const CastHullShape*>(co2.collisionGeometryPtr());
@@ -1129,19 +1153,7 @@ static CollisionCacheEntry makeCacheEntry(const coal::CollisionObject& co1,
     geometry2 = sweeps_first ? held_shape : static_cast<const coal::CollisionGeometry*>(pair_hull);
   }
 
-  coal::CollisionRequest col_request;
-  // NesterovAcceleration + DualityGap/Relative for both cast and discrete pairs.
-  // PolyakAcceleration fails cast sphere-sphere contact accuracy (compared to Bullet) regardless of
-  // criterion. DualityGap/Absolute with Nesterov misses collisions on CastHullShape.
-  col_request.gjk_variant = coal::GJKVariant::NesterovAcceleration;
-  col_request.gjk_convergence_criterion = coal::GJKConvergenceCriterion::DualityGap;
-  col_request.gjk_convergence_criterion_type = coal::GJKConvergenceCriterionType::Relative;
-  // Stated here rather than left to the staleness branch of CollisionCallback::collide, so that a pair's
-  // guess mode does not depend on that branch having run. Coal constructs a request with a single constant
-  // direction, which every leaf of a multi-leaf pair would then share.
-  col_request.gjk_initial_guess = coal::BoundingVolumeGuess;
-
-  CollisionCacheEntry entry{ col_request,
+  CollisionCacheEntry entry{ makePairCollisionRequest(query_options),
                              coal::ComputeCollision(geometry1, geometry2),
                              hull1 != nullptr || hull2 != nullptr,
                              isMultiLeaf(*geometry1) || isMultiLeaf(*geometry2) };
@@ -1184,7 +1196,7 @@ bool CollisionCallback::collide(coal::CollisionObject* o1, coal::CollisionObject
 
   if (col_cache_it == cdata->collision_cache->end())
     col_cache_it =
-        cdata->collision_cache->try_emplace(object_pair, makeCacheEntry(*co1, *co2, *cow1, *cow2, cdata->relative_cast))
+        cdata->collision_cache->try_emplace(object_pair, makeCacheEntry(*co1, *co2, *cow1, *cow2, cdata->relative_cast, cdata->query_options))
             .first;
 
   auto& entry = col_cache_it->second;

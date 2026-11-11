@@ -55,6 +55,7 @@ TESSERACT_COMMON_IGNORE_WARNINGS_POP
 #include <tesseract/collision/common.h>
 
 #include <tesseract/collision/coal/coal_collision_object_wrapper.h>
+#include <tesseract/collision/coal/coal_query_options.h>
 
 namespace tesseract::collision::tesseract_collision_coal
 {
@@ -594,12 +595,20 @@ bool needsCollisionCheck(const CollisionObjectWrapperBase* cd1,
                          const tesseract::common::LinkIdPair& pair,
                          const std::shared_ptr<const tesseract::common::ContactAllowedValidator>& validator);
 
+/**
+ * @brief The collision request a pair is cached with: the plugin's GJK settings, a bounding-volume initial
+ * guess, and, for the LEAF_BOX traversal, the leaf box test with break_distance at the contact threshold.
+ */
+coal::CollisionRequest makePairCollisionRequest(const CoalQueryOptions& query_options);
+
 struct ContactTestDataWrapper : ContactTestData
 {
   CollisionCacheMap* collision_cache{ nullptr };
   /// See kDefaultRelativeCast. Read when a pair's cache entry is made, so it must not change while
   /// collision_cache holds entries.
   bool relative_cast{ kDefaultRelativeCast };
+  /** @brief The manager's query options, read by the per-pair callback */
+  CoalQueryOptions query_options;
 };
 
 // Disable warnings about non-virtual destructor for coal::CollisionCallBackBase

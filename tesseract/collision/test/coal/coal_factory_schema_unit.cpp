@@ -190,7 +190,7 @@ TEST(CoalFactorySchemaUnit, CastFactorySchemaDeclaresItsKeys)  // NOLINT
   const tesseract::collision::tesseract_collision_coal::CoalCastBVHManagerFactory factory;
   const PropertyTree schema = factory.schema();
 
-  ASSERT_EQ(schema.size(), 2U);
+  ASSERT_EQ(schema.size(), 4U);
   const auto expect_default = [&schema](const char* key, bool expected) {
     const auto default_value = schema.at(key).getAttribute(property_attribute::DEFAULT);
     ASSERT_TRUE(default_value.has_value()) << key;
@@ -202,12 +202,14 @@ TEST(CoalFactorySchemaUnit, CastFactorySchemaDeclaresItsKeys)  // NOLINT
   expect_default("relative_cast", tesseract::collision::tesseract_collision_coal::kDefaultRelativeCast);
 }
 
-TEST(CoalFactorySchemaUnit, DiscreteFactorySchemaDeclaresNoKeys)  // NOLINT
+TEST(CoalFactorySchemaUnit, DiscreteFactorySchemaDeclaresOnlyQueryOptionKeys)  // NOLINT
 {
-  // The discrete manager takes no configuration. A childless schema is also why it accepts any
-  // config block unchecked, unlike its cast sibling.
+  // The discrete manager takes the two query option keys and nothing else; d_arc_compensation is cast-only.
   const tesseract::collision::tesseract_collision_coal::CoalDiscreteBVHManagerFactory factory;
-  EXPECT_TRUE(factory.schema().empty());
+  const PropertyTree schema = factory.schema();
+  EXPECT_EQ(schema.size(), 2U);
+  EXPECT_NE(schema.find("closest_query"), nullptr);
+  EXPECT_NE(schema.find("collision_traversal"), nullptr);
 }
 
 int main(int argc, char** argv)

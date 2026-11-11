@@ -60,7 +60,8 @@ public:
   using UPtr = std::unique_ptr<CoalDiscreteBVHManager>;
   using ConstUPtr = std::unique_ptr<const CoalDiscreteBVHManager>;
 
-  explicit CoalDiscreteBVHManager(std::string name = "CoalDiscreteBVHManager");
+  explicit CoalDiscreteBVHManager(std::string name = "CoalDiscreteBVHManager",
+                                  CoalQueryOptions query_options = CoalQueryOptions());
   ~CoalDiscreteBVHManager() override = default;
   CoalDiscreteBVHManager(const CoalDiscreteBVHManager&) = delete;
   CoalDiscreteBVHManager& operator=(const CoalDiscreteBVHManager&) = delete;
@@ -82,6 +83,9 @@ public:
   std::string getName() const override final;
 
   DiscreteContactManager::UPtr clone() const override final;
+
+  /** @brief The query options every contact test of this manager runs with */
+  const CoalQueryOptions& getQueryOptions() const { return contact_test_data_.query_options; }
 
   bool addCollisionObject(const tesseract::common::LinkId& id,
                           const int& mask_id,
