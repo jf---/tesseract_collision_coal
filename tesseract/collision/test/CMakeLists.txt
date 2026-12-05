@@ -98,6 +98,7 @@ add_gtest(${PROJECT_NAME}_coal_deferred_cast_shape_unit coal/coal_deferred_cast_
 add_gtest(${PROJECT_NAME}_coal_signed_distance_field_unit coal/coal_signed_distance_field_unit.cpp)
 add_gtest(${PROJECT_NAME}_coal_static_mesh_cast_unit coal/coal_static_mesh_cast_unit.cpp)
 add_gtest(${PROJECT_NAME}_coal_plane_cast_unit coal/coal_plane_cast_unit.cpp)
+add_gtest(${PROJECT_NAME}_coal_plane_margin_unit coal/coal_plane_margin_unit.cpp)
 add_gtest(${PROJECT_NAME}_coal_active_uncast_mesh_unit coal/coal_active_uncast_mesh_unit.cpp)
 add_gtest(${PROJECT_NAME}_coal_d_arc_compensation_unit coal/coal_d_arc_compensation_unit.cpp)
 target_link_libraries(${PROJECT_NAME}_coal_d_arc_compensation_unit PRIVATE ${PROJECT_NAME}_coal_factories)

@@ -28,6 +28,7 @@
 TESSERACT_COMMON_IGNORE_WARNINGS_PUSH
 #include <coal/collision_object.h>
 #include <Eigen/Core>
+#include <memory>
 TESSERACT_COMMON_IGNORE_WARNINGS_POP
 
 namespace tesseract::collision::tesseract_collision_coal
@@ -56,6 +57,15 @@ public:
    * @return The contact distance threshold.
    */
   double getContactDistanceThreshold() const;
+
+  /**
+   * @brief The geometry the narrowphase collides.
+   *
+   * The object's own geometry, except for a plane: the broadphase holds a copy of the plane whose swept-sphere
+   * radius carries half the contact distance (see setContactDistanceThreshold), and this is the plane as given.
+   * @return The narrowphase geometry, owned by this object.
+   */
+  const coal::CollisionGeometry* getNarrowphaseGeometry() const;
 
   /**
    * @brief Update the internal AABB. This must be called instead of the base class computeAABB().
@@ -141,6 +151,9 @@ protected:
 
   /** @brief The translation of this object in its source geometry's frame. */
   Eigen::Vector3d local_offset_{ Eigen::Vector3d::Zero() };
+
+  /** @brief The plane as given, for a plane whose broadphase copy carries the contact distance; null otherwise. */
+  std::shared_ptr<coal::CollisionGeometry> narrowphase_geometry_;
 };
 
 }  // namespace tesseract::collision::tesseract_collision_coal

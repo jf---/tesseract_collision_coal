@@ -1181,6 +1181,74 @@ static bool isMeshShapePair(const coal::CollisionGeometry& g1, const coal::Colli
   return (t1 == coal::OT_BVH && t2 == coal::OT_GEOM) || (t1 == coal::OT_GEOM && t2 == coal::OT_BVH);
 }
 
+/// The geometry the narrowphase collides for @p co; see CoalCollisionObjectWrapper::getNarrowphaseGeometry.
+static const coal::CollisionGeometry* narrowphaseGeometry(const coal::CollisionObject& co)
+{
+  return static_cast<const CoalCollisionObjectWrapper&>(co).getNarrowphaseGeometry();
+}
+
+/// True for a pair of a plane and a swept hull. Coal pairs a plane with a GEOM_CUSTOM shape through GJK,
+/// which cannot take a plane, so collidePlaneHull collides such a pair instead.
+static bool isPlaneHullPair(const coal::CollisionGeometry& g1, const coal::CollisionGeometry& g2)
+{
+  const coal::NODE_TYPE t1 = g1.getNodeType();
+  const coal::NODE_TYPE t2 = g2.getNodeType();
+  return (t1 == coal::GEOM_PLANE && dynamic_cast<const CastHullShape*>(&g2) != nullptr) ||
+         (t2 == coal::GEOM_PLANE && dynamic_cast<const CastHullShape*>(&g1) != nullptr);
+}
+
+/**
+ * @brief Collide a plane and a swept hull, adding a contact to @p result as coal's ShapeShapeCollider does.
+ * @details Coal's own rule for a plane and a convex shape (details::planeDistance): the plane is two halfspaces,
+ * the hull's support along each one's inward normal gives its signed distance to that side, and the greater of
+ * the two is the distance. Exact for the hull, which is convex. @p g1 and @p g2 are a plane and a CastHullShape
+ * in either order, at @p tf1 and @p tf2; the normal points from @p g1 to @p g2.
+ */
+static void collidePlaneHull(const coal::CollisionGeometry& g1,
+                             const coal::Transform3s& tf1,
+                             const coal::CollisionGeometry& g2,
+                             const coal::Transform3s& tf2,
+                             const coal::CollisionRequest& request,
+                             coal::CollisionResult& result)
+{
+  const bool plane_first = g1.getNodeType() == coal::GEOM_PLANE;
+  const auto& plane = static_cast<const coal::Plane&>(plane_first ? g1 : g2);
+  const auto& hull = static_cast<const coal::ShapeBase&>(plane_first ? g2 : g1);
+  const coal::Transform3s& hull_tf = plane_first ? tf2 : tf1;
+
+  coal::Scalar distance = -std::numeric_limits<coal::Scalar>::infinity();
+  coal::Vec3s on_plane;
+  coal::Vec3s on_hull;
+  coal::Vec3s plane_to_hull;
+  for (const coal::Halfspace& side : coal::transformToHalfspaces(plane, plane_first ? tf1 : tf2))
+  {
+    int hint = 0;
+    const coal::Vec3s support =
+        hull_tf.transform(coal::details::getSupport<coal::details::SupportOptions::WithSweptSphere>(
+            &hull, hull_tf.getRotation().transpose() * -side.n, hint));
+    const coal::Scalar side_distance = side.signedDistance(support);
+    // The first side wins a tie, as in details::planeDistance.
+    if (side_distance > distance)
+    {
+      distance = side_distance;
+      on_hull = support;
+      on_plane = support - side_distance * side.n;
+      plane_to_hull = side.n;
+    }
+  }
+
+  if (distance - request.security_margin > request.collision_distance_threshold ||
+      result.numContacts() >= request.num_max_contacts)
+    return;
+
+  if (plane_first)
+    result.addContact(
+        coal::Contact(&g1, &g2, coal::Contact::NONE, coal::Contact::NONE, on_plane, on_hull, plane_to_hull, distance));
+  else
+    result.addContact(
+        coal::Contact(&g1, &g2, coal::Contact::NONE, coal::Contact::NONE, on_hull, on_plane, -plane_to_hull, distance));
+}
+
 /// Build the cache entry of a collision object pair. @p cow1 and @p cow2 are the wrappers of @p co1 and
 /// @p co2; @p relative_cast is ContactTestDataWrapper::relative_cast and @p query_options its query_options.
 static CollisionCacheEntry makeCacheEntry(const coal::CollisionObject& co1,
@@ -1193,8 +1261,8 @@ static CollisionCacheEntry makeCacheEntry(const coal::CollisionObject& co1,
   const auto* hull1 = dynamic_cast<const CastHullShape*>(co1.collisionGeometryPtr());
   const auto* hull2 = dynamic_cast<const CastHullShape*>(co2.collisionGeometryPtr());
 
-  const coal::CollisionGeometry* geometry1 = co1.collisionGeometryPtr();
-  const coal::CollisionGeometry* geometry2 = co2.collisionGeometryPtr();
+  const coal::CollisionGeometry* geometry1 = narrowphaseGeometry(co1);
+  const coal::CollisionGeometry* geometry2 = narrowphaseGeometry(co2);
   CastHullShape* pair_hull = nullptr;
   bool sweeps_first = false;
   if (relative_cast && hull1 != nullptr && hull2 != nullptr)
@@ -1217,6 +1285,9 @@ static CollisionCacheEntry makeCacheEntry(const coal::CollisionObject& co1,
   entry.pair_hull = pair_hull;
   entry.sweeps_first = sweeps_first;
   entry.first_geometry = geometry1;
+  // A plane is never swept, so a plane-hull pair is never collided through a pair hull either.
+  if (isPlaneHullPair(*geometry1, *geometry2))
+    entry.second_geometry = geometry2;
   // A mesh-shape pair is never collided through a pair hull, which takes two swept objects.
   if (query_options.closestQuery() == ClosestQuery::DISTANCE && isMeshShapePair(*geometry1, *geometry2))
     entry.distance_functor.emplace(geometry1, geometry2);
@@ -1541,7 +1612,15 @@ bool CollisionCallback::collide(coal::CollisionObject* o1, coal::CollisionObject
 
   // Both objects sit at their start poses: a swept pair's motion is all in its hull.
   const coal::TraversalStats col_before = coal::traversalStats();
-  entry.functor(co1->getTransform(), co2->getTransform(), cached_request, col_result);
+  if (entry.second_geometry != nullptr)
+    collidePlaneHull(*entry.first_geometry,
+                     co1->getTransform(),
+                     *entry.second_geometry,
+                     co2->getTransform(),
+                     cached_request,
+                     col_result);
+  else
+    entry.functor(co1->getTransform(), co2->getTransform(), cached_request, col_result);
   addCallNarrowphaseStats(col_before, entry.multi_leaf);
 
   // Warm-start: cache the GJK/EPA result for the next call on this pair.

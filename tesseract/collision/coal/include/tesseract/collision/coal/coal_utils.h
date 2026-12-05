@@ -96,6 +96,9 @@ struct CollisionCacheEntry
   CastHullShape* pair_hull{ nullptr };
   /// The geometry the functor collides as its first object.
   const coal::CollisionGeometry* first_geometry{ nullptr };
+  /// Set on a pair of a plane and a swept hull, which collidePlaneHull collides in place of the functor: the
+  /// geometry it collides as its second object. Null on every other pair.
+  const coal::CollisionGeometry* second_geometry{ nullptr };
   /// Set at creation on a pair of one mesh and one shape when the manager answers CLOSEST through
   /// coal::distance (ClosestQuery::DISTANCE); empty otherwise.
   std::optional<coal::ComputeDistance> distance_functor{};
