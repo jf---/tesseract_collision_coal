@@ -4,6 +4,7 @@
 #include <tesseract/common/macros.h>
 TESSERACT_COMMON_IGNORE_WARNINGS_PUSH
 #include <gtest/gtest.h>
+#include <cmath>
 TESSERACT_COMMON_IGNORE_WARNINGS_POP
 
 #include <tesseract/collision/continuous_contact_manager.h>
@@ -76,17 +77,26 @@ inline void runTestMultiShapeCast(ContinuousContactManager& checker)
   checker.setActiveCollisionObjects({ "arm_link" });
   checker.setDefaultCollisionMargin(0.05);
 
-  // Place obstacle at (0.5, 0.5, 0) — along the MID-SWEEP path of sub-shape A.
+  // Place obstacle at (0.5, 0.5, 0.33) — over the MID-SWEEP path of sub-shape A.
   //
   // arm_link at pose1: identity (sub-shape A at (1,0,0), sub-shape B at (-1,0,0))
   // arm_link at pose2: 90 deg CCW around Z (sub-shape A at (0,1,0), sub-shape B at (0,-1,0))
   //
   // Sub-shape A sweeps linearly from (1,0,0) to (0,1,0) — midpoint is (0.5, 0.5, 0).
-  // The obstacle is centered on this midpoint, so the collision happens mid-sweep (not at
-  // an endpoint). This ensures cc_type is CCType_Between and cc_time is near 0.5.
+  // The obstacle is centered over this midpoint, so the collision happens mid-sweep (not at
+  // an endpoint). Its bottom face (z = 0.08) dips 0.02 into the top of A's swept hull (z = 0.1),
+  // so the contact normal is +-z, orthogonal to the sweep: A's support along it is equal at
+  // both poses, which makes cc_type CCType_Between.
+  //
+  // The overlap is kept shallow on purpose. Centred at z = 0, the obstacle would swallow the
+  // hull's whole cross-section (minimum penetration 0.35 along z), and Bullet's convex-convex
+  // penetration solver then reports -0.248 with a normal tilted 6.7 deg from z, whose support
+  // differs at the two poses (CCType_Time1). Bullet does the same for the hull as a static
+  // convex mesh in its discrete managers (-0.281 where FCL and Coal report -0.35), so that is
+  // a penetration-depth limitation, not a cast or multi-shape one.
   //
   // Sub-shape B sweeps from (-1,0,0) to (0,-1,0) — nowhere near obstacle.
-  checker.setCollisionObjectsTransform("obstacle_link", Eigen::Isometry3d(Eigen::Translation3d(0.5, 0.5, 0.0)));
+  checker.setCollisionObjectsTransform("obstacle_link", Eigen::Isometry3d(Eigen::Translation3d(0.5, 0.5, 0.33)));
 
   Eigen::Isometry3d pose1 = Eigen::Isometry3d::Identity();
   Eigen::Isometry3d pose2 = Eigen::Isometry3d::Identity();
@@ -144,6 +154,10 @@ inline void runTestMultiShapeCast(ContinuousContactManager& checker)
 
   // Contact normal must be a unit vector
   EXPECT_NEAR(cr.normal.norm(), 1.0, 1e-4) << "Contact normal must be a unit vector";
+
+  // The obstacle's bottom face dips 0.02 into the top face of A's swept hull, along z.
+  EXPECT_NEAR(cr.distance, -0.02, 0.001);
+  EXPECT_NEAR(std::abs(cr.normal.z()), 1.0, 1e-4);
 }
 
 /**

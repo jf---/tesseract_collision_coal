@@ -104,10 +104,27 @@ TEST(CoalSignedDistanceFieldUnit, SDFPair)  // NOLINT
   checker.setActiveCollisionObjects({ "sdf0_link", "sdf1_link" });
   checker.setDefaultCollisionMargin(0.05);
 
+  // Analytic depth: two radius-0.5 spheres 0.8 apart overlap by 0.2, deepest at the midpoint, 0.4
+  // from each centre. Each field is the trilinear interpolant of f(p) = ||p|| - 0.5 on a grid of
+  // step h = 2/15. f is convex, so its interpolant is >= f: the pair is never deeper than -0.2.
+  // Per axis the interpolant errs by at most h^2/8 max|f_ii| over the cell (repeated 1D linear
+  // interpolation), so a field errs by h^2/8 (max f_xx + max f_yy + max f_zz). The midpoint is the
+  // centre of the cell x in [1/3, 7/15], |y|, |z| <= h/2, where r >= 1/3,
+  // f_xx = (y^2 + z^2)/r^3 <= 2 (h/2)^2 / (1/3)^3 = 0.24 and f_yy, f_zz <= 1/r <= 3:
+  // h^2/8 * 6.24 = 0.01387 per field, 0.02773 for the pair. Measured: -0.17749 (Bullet, FCL and
+  // Coal agree), -0.19477 at 32^3, so the gap is the sampling's, not the solver's.
+  const double pair_depth = -0.2;
+  const double grid_step = 2.0 / 15.0;
+  const double cell_min_radius = 1.0 / 3.0;
+  const double max_curvature_sum =
+      (2.0 * std::pow(grid_step / 2.0, 2) / std::pow(cell_min_radius, 3)) + (2.0 / cell_min_radius);
+  const double pair_interpolation_error = 2.0 * std::pow(grid_step, 2) / 8.0 * max_curvature_sum;
+
   checker.setCollisionObjectsTransform("sdf1_link", Eigen::Isometry3d(Eigen::Translation3d(0.8, 0, 0)));
   ContactResultVector contacts = closest(checker);
   ASSERT_EQ(contacts.size(), 1);
-  EXPECT_NEAR(contacts[0].distance, -0.2, 0.02);
+  EXPECT_GE(contacts[0].distance, pair_depth);
+  EXPECT_LE(contacts[0].distance, pair_depth + pair_interpolation_error);
   EXPECT_NEAR((contacts[0].nearest_points[1] - contacts[0].nearest_points[0]).dot(contacts[0].normal),
               contacts[0].distance,
               1e-3);
