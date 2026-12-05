@@ -192,9 +192,10 @@ TEST(CoalSignedDistanceFieldUnit, CastAgainstStaticField)  // NOLINT
   // so only the sweep finds the contact: 0.05 deep at mid-motion.
   CoalCastBVHManager checker;
   tesseract::common::VectorIsometry3d poses{ Eigen::Isometry3d::Identity() };
+  // Before the adds: with no active list the field link would be added active, which a cast manager refuses.
+  checker.setActiveCollisionObjects({ "probe_link" });
   checker.addCollisionObject("sdf_link", 0, { makeSphereSDF() }, poses, true);
   checker.addCollisionObject("probe_link", 0, { std::make_shared<tesseract::geometry::Sphere>(0.1) }, poses, true);
-  checker.setActiveCollisionObjects({ "probe_link" });
   checker.setDefaultCollisionMargin(0.0);
 
   checker.setCollisionObjectsTransform("sdf_link", Eigen::Isometry3d::Identity());
@@ -245,10 +246,10 @@ TEST(CoalSignedDistanceFieldUnit, CastDArcCompensation)  // NOLINT
   const auto run = [](bool d_arc_compensation) {
     CoalCastBVHManager checker("test", d_arc_compensation);
     tesseract::common::VectorIsometry3d poses{ Eigen::Isometry3d::Identity() };
+    checker.setActiveCollisionObjects({ "probe_link" });
     checker.addCollisionObject("sdf_link", 0, { makeSphereSDF() }, poses, true);
     checker.addCollisionObject(
         "probe_link", 0, { std::make_shared<tesseract::geometry::Box>(0.2, 0.2, 0.2) }, poses, true);
-    checker.setActiveCollisionObjects({ "probe_link" });
     checker.setDefaultCollisionMargin(0.0);
     checker.setCollisionObjectsTransform("sdf_link", Eigen::Isometry3d::Identity());
     const Eigen::Isometry3d start(Eigen::Translation3d(0.62, 0, 0));
@@ -273,6 +274,8 @@ TEST(CoalSignedDistanceFieldUnit, CastRejectsKinematicField)  // NOLINT
 {
   CoalCastBVHManager checker;
   tesseract::common::VectorIsometry3d poses{ Eigen::Isometry3d::Identity() };
+  // Added static (an active list naming another link), then promoted.
+  checker.setActiveCollisionObjects({ "probe_link" });
   checker.addCollisionObject("sdf_link", 0, { makeSphereSDF() }, poses, true);
   EXPECT_THROW(checker.setActiveCollisionObjects({ "sdf_link" }), std::runtime_error);  // NOLINT
 }

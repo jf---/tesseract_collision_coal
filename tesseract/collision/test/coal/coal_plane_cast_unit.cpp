@@ -16,6 +16,10 @@ using namespace tesseract::collision::tesseract_collision_coal;
 
 namespace
 {
+/// Make every link the test adds static: an active list naming none of them. An empty list (or none) makes every
+/// link active (isLinkActive, tesseract collision/core/include/tesseract/collision/common.h:53-58).
+void makeAddedLinksStatic(CoalCastBVHManager& checker) { checker.setActiveCollisionObjects({ "other_link" }); }
+
 /// Add the link plane_link, which holds the plane z = 0.
 bool addPlaneLink(CoalCastBVHManager& checker)
 {
@@ -28,6 +32,7 @@ bool addPlaneLink(CoalCastBVHManager& checker)
 TEST(CoalPlaneCastUnit, StaticPlaneLinkIsDeferred)  // NOLINT
 {
   CoalCastBVHManager checker;
+  makeAddedLinksStatic(checker);
   ASSERT_TRUE(addPlaneLink(checker));
 
   const auto* cast_cow = checker.getCastCollisionObject("plane_link");
@@ -41,6 +46,7 @@ TEST(CoalPlaneCastUnit, StaticPlaneLinkIsDeferred)  // NOLINT
 TEST(CoalPlaneCastUnit, PromotingPlaneLinkThrowsNamingTheLink)  // NOLINT
 {
   CoalCastBVHManager checker;
+  makeAddedLinksStatic(checker);
   ASSERT_TRUE(addPlaneLink(checker));
 
   try
@@ -60,6 +66,14 @@ TEST(CoalPlaneCastUnit, AddingAPlaneLinkThatIsAlreadyActiveThrows)  // NOLINT
   // link it has just added.
   CoalCastBVHManager checker;
   checker.setActiveCollisionObjects({ "plane_link" });
+
+  EXPECT_THROW(addPlaneLink(checker), std::runtime_error);  // NOLINT
+}
+
+TEST(CoalPlaneCastUnit, AddingAPlaneLinkWithNoActiveListThrows)  // NOLINT
+{
+  // With no active list every link is active, the plane link among them.
+  CoalCastBVHManager checker;
 
   EXPECT_THROW(addPlaneLink(checker), std::runtime_error);  // NOLINT
 }

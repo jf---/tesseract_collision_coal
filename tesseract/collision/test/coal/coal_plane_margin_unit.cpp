@@ -129,8 +129,9 @@ TEST(CoalPlaneMarginUnit, SphereSweptPastAStaticPlane)  // NOLINT
   {
     SCOPED_TRACE(sweep.what);
     CoalCastBVHManager checker;
-    addPlaneAndSphere(checker, margin);
+    // Before the adds: with no active list the plane link would be added active, which a cast manager refuses.
     checker.setActiveCollisionObjects({ LinkId("sphere") });
+    addPlaneAndSphere(checker, margin);
     checker.setCollisionObjectsTransform("sphere", sweep.start, sweep.end);
 
     const ContactResultVector found = contacts(checker);
@@ -157,8 +158,8 @@ TEST(CoalPlaneMarginUnit, SphereSweptPastAStaticPlane)  // NOLINT
   // Sweeping level with the plane, the sphere is as near all through: the contact lies between the ends.
   {
     CoalCastBVHManager checker;
-    addPlaneAndSphere(checker, margin);
     checker.setActiveCollisionObjects({ LinkId("sphere") });
+    addPlaneAndSphere(checker, margin);
     checker.setCollisionObjectsTransform("sphere", at(-0.5, above(near_gap)), at(0.5, above(near_gap)));
     const ContactResultVector found = contacts(checker);
     ASSERT_EQ(found.size(), 1U);
@@ -169,8 +170,8 @@ TEST(CoalPlaneMarginUnit, SphereSweptPastAStaticPlane)  // NOLINT
   // Ending beyond the margin, the sweep is never near enough.
   {
     CoalCastBVHManager checker;
-    addPlaneAndSphere(checker, margin);
     checker.setActiveCollisionObjects({ LinkId("sphere") });
+    addPlaneAndSphere(checker, margin);
     checker.setCollisionObjectsTransform("sphere", at(-0.5, high), at(0.5, above(far_gap)));
     EXPECT_TRUE(contacts(checker).empty());
   }

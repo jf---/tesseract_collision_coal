@@ -203,23 +203,17 @@ TEST(CoalCachePairUnit, RemoveReaddProducesCorrectResults)  // NOLINT
 }
 
 /**
- * @brief Verify that objects default to StaticFilter and produce no contacts
- * without an explicit setActiveCollisionObjects call.
+ * @brief Verify that objects added without an active list are active and collide.
  *
- * COWs default to m_collisionFilterGroup = StaticFilter. This means newly added
- * objects are registered in the static broadphase, and only static-vs-kinematic
- * pairs are checked during contactTest. With no kinematic objects (no active list
- * set), there are no valid pairs and contactTest must return zero contacts.
- *
- * This test exists because the default was changed from KinematicFilter to
- * StaticFilter to avoid unnecessary broadphase churn: with the old default, all
- * objects started in the dynamic manager and were immediately moved to static
- * when setActiveCollisionObjects was called — wasting register/unregister cycles
- * for the majority of objects (environment geometry) that are never active.
+ * tesseract's contract (isLinkActive, tesseract collision/core/include/tesseract/collision/common.h:53-58): "If the
+ * set is empty the link is considered active." Bullet's and FCL's managers keep it, so a link added before any
+ * setActiveCollisionObjects call is kinematic and two such links are checked against each other. A wrapper is
+ * still built static (no broadphase churn for links added under an active list that does not name them); the
+ * manager filters it through isLinkActive when it is added.
  *
  * Tested for both discrete and cast managers.
  */
-TEST(CoalCachePairUnit, DefaultStaticFilterProducesNoContactsWithoutActiveList)  // NOLINT
+TEST(CoalCachePairUnit, NoActiveListMeansEveryLinkIsActive)  // NOLINT
 {
   auto sphere = std::make_shared<tesseract::geometry::Sphere>(0.5);
   CollisionShapesConst shapes = { sphere };
@@ -239,8 +233,8 @@ TEST(CoalCachePairUnit, DefaultStaticFilterProducesNoContactsWithoutActiveList) 
     ContactResultMap result;
     checker.contactTest(result, ContactRequest(ContactTestType::ALL));
 
-    EXPECT_TRUE(result.empty()) << "With no active objects set, all objects are static. "
-                                << "Static-vs-static pairs are not checked, so no contacts should be reported.";
+    EXPECT_FALSE(result.empty()) << "With no active list, every link is active (isLinkActive), "
+                                 << "so the two overlapping spheres must be reported.";
   }
 
   // --- Cast (continuous) manager ---
@@ -256,18 +250,17 @@ TEST(CoalCachePairUnit, DefaultStaticFilterProducesNoContactsWithoutActiveList) 
     ContactResultMap result;
     checker.contactTest(result, ContactRequest(ContactTestType::ALL));
 
-    EXPECT_TRUE(result.empty()) << "With no active objects set, all objects are static. "
-                                << "Static-vs-static pairs are not checked, so no contacts should be reported.";
+    EXPECT_FALSE(result.empty()) << "With no active list, every link is active (isLinkActive), "
+                                 << "so the two overlapping spheres must be reported.";
   }
 }
 
 /**
- * @brief Verify that setting active objects after add produces the expected contacts.
+ * @brief Verify that promoting a static link through the active list produces the expected contacts.
  *
- * Complements DefaultStaticFilterProducesNoContactsWithoutActiveList: after calling
- * setActiveCollisionObjects, the promoted objects move from static to kinematic and
- * contacts are found normally. This confirms the StaticFilter default doesn't prevent
- * collision detection when the active list is properly configured.
+ * Complements NoActiveListMeansEveryLinkIsActive: an active list that names neither link makes both static, and
+ * static-vs-static pairs are never checked. Naming one of them moves it from static to kinematic, and the
+ * kinematic-vs-static pair is found.
  */
 TEST(CoalCachePairUnit, ActiveListPromotionEnablesContacts)  // NOLINT
 {
@@ -281,7 +274,8 @@ TEST(CoalCachePairUnit, ActiveListPromotionEnablesContacts)  // NOLINT
     checker.addCollisionObject("link_a", 0, shapes, poses, true);
     checker.addCollisionObject("link_b", 0, shapes, poses, true);
 
-    // No contacts before setting active list
+    // No contacts while the active list names neither link: both are static
+    checker.setActiveCollisionObjects({ "other_link" });
     checker.setCollisionObjectsTransform("link_a", Eigen::Isometry3d::Identity());
     checker.setCollisionObjectsTransform("link_b", Eigen::Isometry3d::Identity());
 
@@ -304,6 +298,7 @@ TEST(CoalCachePairUnit, ActiveListPromotionEnablesContacts)  // NOLINT
     checker.addCollisionObject("link_a", 0, shapes, poses, true);
     checker.addCollisionObject("link_b", 0, shapes, poses, true);
 
+    checker.setActiveCollisionObjects({ "other_link" });
     checker.setCollisionObjectsTransform("link_a", Eigen::Isometry3d::Identity());
     checker.setCollisionObjectsTransform("link_b", Eigen::Isometry3d::Identity());
 

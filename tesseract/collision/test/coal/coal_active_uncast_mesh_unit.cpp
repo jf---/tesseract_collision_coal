@@ -323,7 +323,8 @@ TEST_F(ActiveUncastMeshUnit, DisableAndEnableTheActiveMesh)  // NOLINT
 
 TEST_F(ActiveUncastMeshUnit, RemovingTheActiveMeshLeavesNoPair)  // NOLINT
 {
-  checker_.setActiveCollisionObjects({ "plate_link" });
+  // far_link keeps the active set non-empty once plate_link is removed: an empty set makes every link active.
+  checker_.setActiveCollisionObjects({ "plate_link", "far_link" });
   EXPECT_TRUE(checker_.removeCollisionObject("plate_link"));
   EXPECT_TRUE(contactAll(checker_).empty());
 

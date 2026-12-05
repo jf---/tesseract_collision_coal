@@ -43,6 +43,10 @@ class StaticMeshCastUnit : public ::testing::Test
 protected:
   void SetUp() override
   {
+    // An active list naming neither link, so both are added static. With no list every link is active
+    // (isLinkActive, tesseract collision/core/include/tesseract/collision/common.h:53-58).
+    checker_.setActiveCollisionObjects({ "no_such_link" });
+
     CollisionShapesConst mesh_shapes{ makeMeshSphere() };
     const tesseract::common::VectorIsometry3d mesh_poses{ Eigen::Isometry3d::Identity() };
     checker_.addCollisionObject("mesh_link", 0, mesh_shapes, mesh_poses);
