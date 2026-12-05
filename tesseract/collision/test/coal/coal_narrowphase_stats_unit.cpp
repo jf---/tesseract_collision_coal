@@ -23,7 +23,7 @@ TESSERACT_COMMON_IGNORE_WARNINGS_PUSH
 #include <array>
 #include <string>
 #include <vector>
-#include <coal/internal/traversal_stats.h>
+#include <coal/traversal_stats.h>
 TESSERACT_COMMON_IGNORE_WARNINGS_POP
 
 #include <tesseract/collision/narrowphase_stats.h>
@@ -123,7 +123,7 @@ NarrowphaseStats countOne(Manager& manager, ContactTestType type)
   const NarrowphaseStats stats = narrowphaseStats();
   // The bracket adds exactly Coal's own counts
   EXPECT_EQ(stats.leaf_tests, coal::traversalStats().leaf_tests);
-  EXPECT_EQ(stats.box_tests, coal::traversalStats().box_tests);
+  EXPECT_EQ(stats.box_tests, coal::traversalStats().bv_tests);
   return stats;
 }
 
@@ -145,6 +145,12 @@ void addTriangleScene(Manager& manager, const tesseract::geometry::Mesh::Ptr& me
   manager.setCollisionObjectsTransform("probe_link", probe_pose);
 }
 }  // namespace
+
+TEST(CoalNarrowphaseStatsUnit, CoalCountsItsTraversal)  // NOLINT
+{
+  // Every count below reads zero from a coal built without COAL_ENABLE_TRAVERSAL_STATS.
+  EXPECT_TRUE(coal::traversalStatsEnabled());
+}
 
 TEST(CoalNarrowphaseStatsUnit, OneTriangleCountsOneLeafInEveryArm)  // NOLINT
 {

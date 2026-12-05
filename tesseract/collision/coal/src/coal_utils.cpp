@@ -48,7 +48,7 @@ TESSERACT_COMMON_IGNORE_WARNINGS_PUSH
 #include <coal/shape/convex.h>
 #include <coal/data_types.h>
 #include <coal/octree.h>
-#include <coal/internal/traversal_stats.h>
+#include <coal/traversal_stats.h>
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -61,6 +61,12 @@ TESSERACT_COMMON_IGNORE_WARNINGS_PUSH
 #include <unordered_set>
 #include <utility>
 TESSERACT_COMMON_IGNORE_WARNINGS_POP
+
+// The narrowphase counts read coal's traversal counters, which coal compiles in only under this option; without it
+// every count would read zero.
+#ifndef COAL_ENABLE_TRAVERSAL_STATS
+#error "tesseract_collision_coal needs coal built with -DCOAL_ENABLE_TRAVERSAL_STATS=ON"
+#endif
 
 #include <tesseract/common/logging.h>
 #include <tesseract/common/utils.h>
@@ -1274,7 +1280,7 @@ static void addCallNarrowphaseStats(const coal::TraversalStats& before, bool mul
 {
   const coal::TraversalStats& after = coal::traversalStats();
   tesseract::collision::addNarrowphaseStats(
-      { after.leaf_tests - before.leaf_tests, 0, after.box_tests - before.box_tests });
+      { after.leaf_tests - before.leaf_tests, 0, after.bv_tests - before.bv_tests });
   if (!multi_leaf)
     tesseract::collision::countPrimitiveTest();
 }

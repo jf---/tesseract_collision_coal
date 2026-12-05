@@ -22,7 +22,7 @@ TESSERACT_COMMON_IGNORE_WARNINGS_PUSH
 #include <gtest/gtest.h>
 #include <random>
 #include <string>
-#include <coal/internal/traversal_stats.h>
+#include <coal/traversal_stats.h>
 TESSERACT_COMMON_IGNORE_WARNINGS_POP
 
 #include <tesseract/collision/coal/coal_cast_managers.h>
@@ -151,9 +151,9 @@ TEST(CoalClosestDistanceUnit, DistanceArmTestsTheRootBoxOfAOneTriangleMesh)  // 
   const coal::TraversalStats distance_stats = coal::traversalStats();
 
   EXPECT_EQ(collide_stats.leaf_tests, 1U);
-  EXPECT_EQ(collide_stats.box_tests, 0U);
+  EXPECT_EQ(collide_stats.bv_tests, 0U);
   EXPECT_EQ(distance_stats.leaf_tests, 1U);
-  EXPECT_EQ(distance_stats.box_tests, 1U);
+  EXPECT_EQ(distance_stats.bv_tests, 1U);
 
   ASSERT_EQ(collide.size(), 1U);
   ASSERT_EQ(distance.size(), 1U);
@@ -193,7 +193,7 @@ TEST(CoalClosestDistanceUnit, OtherTestTypesAndPrimitivePairsStayOnCollide)  // 
       const auto actual = coal_query_arm_fixture::runContactTest(distance_manager, type);
       const coal::TraversalStats actual_stats = coal::traversalStats();
       EXPECT_EQ(expected_stats.leaf_tests, actual_stats.leaf_tests);
-      EXPECT_EQ(expected_stats.box_tests, actual_stats.box_tests);
+      EXPECT_EQ(expected_stats.bv_tests, actual_stats.bv_tests);
       ASSERT_EQ(expected.size(), actual.size());
       for (std::size_t i = 0; i < expected.size(); ++i)
         EXPECT_EQ(expected[i].distance, actual[i].distance);
@@ -218,7 +218,7 @@ TEST(CoalClosestDistanceUnit, OtherTestTypesAndPrimitivePairsStayOnCollide)  // 
   coal::resetTraversalStats();
   const auto actual = coal_query_arm_fixture::runContactTest(primitive_distance, ContactTestType::CLOSEST);
   EXPECT_EQ(coal::traversalStats().leaf_tests, 0U);
-  EXPECT_EQ(coal::traversalStats().box_tests, 0U);
+  EXPECT_EQ(coal::traversalStats().bv_tests, 0U);
   ASSERT_EQ(expected.size(), 1U);
   ASSERT_EQ(actual.size(), 1U);
   EXPECT_EQ(expected[0].distance, actual[0].distance);

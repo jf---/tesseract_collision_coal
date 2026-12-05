@@ -30,8 +30,27 @@
 #include <tesseract/common/schema_registration.h>
 #include <tesseract/common/property_tree.h>
 
+#include <tesseract/common/macros.h>
+TESSERACT_COMMON_IGNORE_WARNINGS_PUSH
+#include <coal/traversal_stats.h>
+#include <stdexcept>
+TESSERACT_COMMON_IGNORE_WARNINGS_POP
+
 namespace
 {
+/**
+ * @brief Refuse to create a manager when the loaded coal does not count its traversal.
+ * @details The build refuses a coal configured without COAL_ENABLE_TRAVERSAL_STATS; this catches a different coal
+ * library loaded at run time, whose narrowphase counts would all read zero.
+ * @throws std::runtime_error when coal::traversalStatsEnabled() is false
+ */
+void requireTraversalStats()
+{
+  if (!coal::traversalStatsEnabled())
+    throw std::runtime_error("The loaded coal library was built without COAL_ENABLE_TRAVERSAL_STATS; "
+                             "tesseract_collision_coal needs its traversal counters");
+}
+
 /** @brief The cast-only keys; the schema and createImpl must agree on them */
 constexpr const char* kDArcCompensationKey = "d_arc_compensation";
 constexpr const char* kRelativeCastKey = "relative_cast";
@@ -119,12 +138,14 @@ tesseract::common::PropertyTree CoalCastBVHManagerFactory::schema() const { retu
 std::unique_ptr<tesseract::collision::DiscreteContactManager>
 CoalDiscreteBVHManagerFactory::createImpl(const std::string& name, const tesseract::common::PropertyTree& config) const
 {
+  requireTraversalStats();
   return std::make_unique<CoalDiscreteBVHManager>(name, parseQueryOptions(config));
 }
 
 std::unique_ptr<tesseract::collision::ContinuousContactManager>
 CoalCastBVHManagerFactory::createImpl(const std::string& name, const tesseract::common::PropertyTree& config) const
 {
+  requireTraversalStats();
   // A null config leaves the schema defaults unapplied, so fall back to them here
   bool d_arc_compensation{ kDefaultDArcCompensation };
   if (const auto* value = config.find(kDArcCompensationKey); value != nullptr && !value->isNull())
