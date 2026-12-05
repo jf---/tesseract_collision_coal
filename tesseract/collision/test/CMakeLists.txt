@@ -119,6 +119,7 @@ add_gtest(${PROJECT_NAME}_coal_active_default_unit coal/coal_active_default_unit
 add_gtest(${PROJECT_NAME}_coal_cast_moving_pairs_unit coal/coal_cast_moving_pairs_unit.cpp)
 target_link_libraries(${PROJECT_NAME}_coal_cast_moving_pairs_unit PRIVATE ${PROJECT_NAME}_coal_factories)
 add_gtest(${PROJECT_NAME}_coal_cast_pinned_witness_unit coal/coal_cast_pinned_witness_unit.cpp)
+add_gtest(${PROJECT_NAME}_coal_cast_relative_turn_unit coal/coal_cast_relative_turn_unit.cpp)
 add_gtest(${PROJECT_NAME}_cast_disable_during_sweep_unit collision_cast_disable_during_sweep_unit.cpp)
 add_gtest(${PROJECT_NAME}_cast_scenario_unit collision_cast_scenario_unit.cpp)
 add_gtest(${PROJECT_NAME}_cast_static_broadphase_unit collision_cast_static_broadphase_unit.cpp)
