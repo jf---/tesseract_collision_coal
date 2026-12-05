@@ -109,6 +109,7 @@ bool CoalCastBVHManager::addCollisionObject(const tesseract::common::LinkId& id,
   const COW::Ptr new_cow = createCoalCollisionObject(id, mask_id, shapes, shape_poses, enabled);
   if (new_cow != nullptr)
   {
+    initializeCollisionObjectFilter(active_, *new_cow);
     addCollisionObject(new_cow);
     return true;
   }
@@ -132,6 +133,9 @@ bool CoalCastBVHManager::addCollisionObjects(const std::vector<CollisionObjectSp
     displaced.push_back(obj.id);
 
   removeCollisionObjects(displaced);
+
+  for (const auto& cow : cows)
+    initializeCollisionObjectFilter(active_, *cow);
 
   if (!cows.empty())
     addCollisionObjects(cows, /*defer_update=*/false);

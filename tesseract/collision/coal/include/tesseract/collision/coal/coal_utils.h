@@ -451,6 +451,18 @@ bool buildCoalCollisionObjects(const std::vector<CollisionObjectSpec>& objects, 
 void applyCollisionFilterMask(CollisionObjectWrapperBase& cow);
 
 /**
+ * @brief Filter a new collision object as its link stands under @p active_ids, before it joins a broadphase.
+ *
+ * Every contact manager keeps the contract isLinkActive states: a link is active when the active list names it,
+ * or when no list is set. A wrapper is built static, so without this a link added before any
+ * setActiveCollisionObjects call would be static, and two such links would never be checked against each other.
+ * @param active_ids The manager's active list
+ * @param cow The new collision object wrapper
+ */
+void initializeCollisionObjectFilter(const std::unordered_set<tesseract::common::LinkId>& active_ids,
+                                     CollisionObjectWrapperBase& cow);
+
+/**
  * @brief Check whether a collision object is filtered as static, i.e. its link is not active.
  *
  * Static is the single value StaticFilter, and the exact complement of isKinematic. Ask through this

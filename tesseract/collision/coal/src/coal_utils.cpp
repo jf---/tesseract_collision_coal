@@ -2018,6 +2018,14 @@ void applyCollisionFilterMask(CollisionObjectWrapperBase& cow)
     cow.m_collisionFilterMask = CollisionFilterGroups::StaticFilter | CollisionFilterGroups::KinematicFilter;
 }
 
+void initializeCollisionObjectFilter(const std::unordered_set<tesseract::common::LinkId>& active_ids,
+                                     CollisionObjectWrapperBase& cow)
+{
+  cow.m_collisionFilterGroup = isLinkActive(active_ids, cow.getLinkId()) ? CollisionFilterGroups::KinematicFilter :
+                                                                           CollisionFilterGroups::StaticFilter;
+  applyCollisionFilterMask(cow);
+}
+
 bool applyCollisionMarginThreshold(CollisionObjectWrapperBase& cow,
                                    const tesseract::common::CollisionMarginData& margin_data)
 {
