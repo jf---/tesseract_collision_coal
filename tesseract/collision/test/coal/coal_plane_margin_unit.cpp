@@ -129,7 +129,7 @@ TEST(CoalPlaneMarginUnit, SphereSweptPastAStaticPlane)  // NOLINT
   {
     SCOPED_TRACE(sweep.what);
     CoalCastBVHManager checker;
-    // Before the adds: with no active list the plane link would be added active, which a cast manager refuses.
+    // Before the adds, so the plane link is added static: with no active list every link is active.
     checker.setActiveCollisionObjects({ LinkId("sphere") });
     addPlaneAndSphere(checker, margin);
     checker.setCollisionObjectsTransform("sphere", sweep.start, sweep.end);

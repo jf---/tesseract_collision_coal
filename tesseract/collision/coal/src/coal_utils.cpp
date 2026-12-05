@@ -2149,10 +2149,13 @@ void updateCollisionObjectFilters(const std::unordered_set<tesseract::common::Li
 
 /// The classification makeCastCollisionObject builds by: a shape is wrapped in a CastHullShape, an octree is
 /// expanded into castable boxes, and anything else (a mesh, a height field) has no swept form. A plane is a
-/// shape here, so promoting a plane link still reaches makeCastCollisionObject's refusal rather than going
-/// active uncast.
+/// shape with no support function, so it has none either: an active plane link goes active uncast, collides as
+/// itself, and only a sweep of it raises.
 static bool hasSweptForm(const coal::CollisionGeometry& geometry)
 {
+  if (geometry.getNodeType() == coal::GEOM_PLANE)
+    return false;
+
   return dynamic_cast<const coal::ShapeBase*>(&geometry) != nullptr ||
          dynamic_cast<const coal::OcTree*>(&geometry) != nullptr;
 }
@@ -2160,7 +2163,14 @@ static bool hasSweptForm(const coal::CollisionGeometry& geometry)
 bool hasSweptForm(const CollisionObjectWrapper& cow)
 {
   const auto& objects = cow.getCollisionObjects();
-  return std::all_of(objects.begin(), objects.end(), [](const CollisionObjectPtr& co) {
+  const auto& shapes = cow.getCollisionGeometries();
+  return std::all_of(objects.begin(), objects.end(), [&shapes](const CollisionObjectPtr& co) {
+    // A signed distance field is collided by the implicit solver through a placeholder box, a ShapeBase, so it is
+    // told apart by its geometry type: it has no swept form.
+    const auto shape_index = static_cast<std::size_t>(co->getShapeIndex());
+    if (shapes.at(shape_index)->getType() == tesseract::geometry::GeometryType::SIGNED_DISTANCE_FIELD)
+      return false;
+
     return hasSweptForm(*co->collisionGeometryPtr());
   });
 }

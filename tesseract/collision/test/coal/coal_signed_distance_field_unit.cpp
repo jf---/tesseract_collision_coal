@@ -5,6 +5,7 @@ TESSERACT_COMMON_IGNORE_WARNINGS_PUSH
 #include <cmath>
 #include <memory>
 #include <stdexcept>
+#include <string>
 #include <vector>
 TESSERACT_COMMON_IGNORE_WARNINGS_POP
 
@@ -192,7 +193,7 @@ TEST(CoalSignedDistanceFieldUnit, CastAgainstStaticField)  // NOLINT
   // so only the sweep finds the contact: 0.05 deep at mid-motion.
   CoalCastBVHManager checker;
   tesseract::common::VectorIsometry3d poses{ Eigen::Isometry3d::Identity() };
-  // Before the adds: with no active list the field link would be added active, which a cast manager refuses.
+  // Before the adds, so the field link is added static: with no active list every link is active.
   checker.setActiveCollisionObjects({ "probe_link" });
   checker.addCollisionObject("sdf_link", 0, { makeSphereSDF() }, poses, true);
   checker.addCollisionObject("probe_link", 0, { std::make_shared<tesseract::geometry::Sphere>(0.1) }, poses, true);
@@ -270,14 +271,51 @@ TEST(CoalSignedDistanceFieldUnit, CastDArcCompensation)  // NOLINT
   EXPECT_NEAR(contacts[0].distance, -0.021, 0.01);
 }
 
-TEST(CoalSignedDistanceFieldUnit, CastRejectsKinematicField)  // NOLINT
+TEST(CoalSignedDistanceFieldUnit, CastKeepsAKinematicFieldUncast)  // NOLINT
 {
+  // A field has no swept form: an active field link stays uncast and collides as itself, and sweeping it
+  // raises naming the link. Added with no active list, as tesseract's Environment adds links before it sets its
+  // active list, both links are active.
   CoalCastBVHManager checker;
   tesseract::common::VectorIsometry3d poses{ Eigen::Isometry3d::Identity() };
-  // Added static (an active list naming another link), then promoted.
-  checker.setActiveCollisionObjects({ "probe_link" });
-  checker.addCollisionObject("sdf_link", 0, { makeSphereSDF() }, poses, true);
-  EXPECT_THROW(checker.setActiveCollisionObjects({ "sdf_link" }), std::runtime_error);  // NOLINT
+  ASSERT_TRUE(checker.addCollisionObject("sdf_link", 0, { makeSphereSDF() }, poses, true));
+  ASSERT_TRUE(
+      checker.addCollisionObject("probe_link", 0, { std::make_shared<tesseract::geometry::Sphere>(0.1) }, poses, true));
+  checker.setDefaultCollisionMargin(0.0);
+  const auto* cast_cow = checker.getCastCollisionObject("sdf_link");
+  ASSERT_NE(cast_cow, nullptr);
+  EXPECT_TRUE(isActiveUncast(*cast_cow));
+
+  try
+  {
+    checker.setCollisionObjectsTransform(
+        "sdf_link", Eigen::Isometry3d::Identity(), Eigen::Isometry3d(Eigen::Translation3d(0.1, 0, 0)));
+    FAIL() << "expected std::runtime_error";
+  }
+  catch (const std::runtime_error& e)
+  {
+    EXPECT_NE(std::string(e.what()).find("Link 'sdf_link'"), std::string::npos) << e.what();
+  }
+
+  // The probe swept past the active field, as CastAgainstStaticField sweeps it past a static one.
+  checker.setCollisionObjectsTransform("sdf_link", Eigen::Isometry3d::Identity());
+  checker.setCollisionObjectsTransform("probe_link",
+                                       Eigen::Isometry3d(Eigen::Translation3d(0.55, -0.5, 0)),
+                                       Eigen::Isometry3d(Eigen::Translation3d(0.55, 0.5, 0)));
+  ContactResultMap result;
+  checker.contactTest(result, ContactRequest(ContactTestType::CLOSEST));
+  ContactResultVector contacts;
+  result.flattenMoveResults(contacts);
+  ASSERT_EQ(contacts.size(), 1);
+  EXPECT_NEAR(contacts[0].distance, -0.05, 0.02);
+
+  // Control: clear of the field, the sweep finds nothing.
+  checker.setCollisionObjectsTransform("probe_link",
+                                       Eigen::Isometry3d(Eigen::Translation3d(0.75, -0.5, 0)),
+                                       Eigen::Isometry3d(Eigen::Translation3d(0.75, 0.5, 0)));
+  result.clear();
+  checker.contactTest(result, ContactRequest(ContactTestType::CLOSEST));
+  EXPECT_TRUE(result.empty());
 }
 
 int main(int argc, char** argv)

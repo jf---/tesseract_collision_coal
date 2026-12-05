@@ -579,7 +579,8 @@ inline bool castCowNeedsSweptBuild(const CastCollisionObjectWrapper& cast_cow)
 
 /**
  * @brief Check whether every collision object of a link has a swept form Coal can build: a convex shape (wrapped
- * in a CastHullShape) or an octree (expanded into castable boxes). A mesh or a height field has none.
+ * in a CastHullShape) or an octree (expanded into castable boxes). A mesh, a height field, a plane or a signed
+ * distance field has none.
  *
  * This is the classification makeCastCollisionObject builds by, so a link for which it is false is one whose
  * cast wrapper is never built: it stays deferred whether the link is static or active.
