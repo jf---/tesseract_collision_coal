@@ -72,6 +72,38 @@ void expectOverlap(const ContactResultVector& result)
   EXPECT_NEAR(result.front().distance, -DEPTH, TOL);
 }
 
+// A cell expressed in projected coordinates can have a large world offset. The cache
+// must not discard a micrometre-scale change merely because the translation is large.
+template <typename Manager>
+void checkWorldOffset(Manager& checker)
+{
+  constexpr double world_offset_m = 10000000;
+  constexpr double gap_m = 0.000002;  // 2 micrometres on either side of the common box face
+  addBoxes(checker, false);
+  checker.setActiveCollisionObjects({ "box_a" });
+  checker.setDefaultCollisionMargin(0);
+  checker.setCollisionObjectsTransform("box_a", translation(world_offset_m));
+  const auto outside = translation(world_offset_m + EDGE + gap_m);
+  const auto inside = translation(world_offset_m + EDGE - gap_m);
+  checker.setCollisionObjectsTransform("box_b", outside);
+  EXPECT_TRUE(contacts(checker).empty());
+  checker.setCollisionObjectsTransform("box_b", inside);
+  EXPECT_EQ(checker.getCollisionObjectsTransform("box_b").matrix(), inside.matrix());
+  const auto hits = contacts(checker);
+  ASSERT_FALSE(hits.empty());
+  EXPECT_LT(hits.front().distance, 0);
+  checker.setCollisionObjectsTransform("box_b", outside);
+  EXPECT_TRUE(contacts(checker).empty());
+}
+
+TEST(CoalActiveDefaultUnit, StaticPoseAtLargeWorldOffset)  // NOLINT
+{
+  CoalDiscreteBVHManager discrete;
+  checkWorldOffset(discrete);
+  CoalCastBVHManager cast;
+  checkWorldOffset(cast);
+}
+
 template <typename Manager>
 void runNoActiveList(Manager& checker, bool batch)
 {

@@ -512,7 +512,8 @@ void CoalDiscreteBVHManager::addCollisionObjects(const std::vector<COW::Ptr>& co
 void CoalDiscreteBVHManager::collectTransformUpdate(Link2COW::iterator it, const Eigen::Isometry3d& pose)
 {
   const Eigen::Isometry3d& cur_tf = it->second->getCollisionObjectsTransform();
-  if (!tesseract::common::almostEqualRelativeAndAbs(cur_tf, pose))
+  // A small movement near a large world offset can still cross the contact boundary.
+  if (cur_tf.matrix() != pose.matrix())
   {
     it->second->gjk_generation_++;
     it->second->setCollisionObjectsTransform(pose);

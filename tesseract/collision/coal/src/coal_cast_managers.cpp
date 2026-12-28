@@ -728,7 +728,8 @@ bool CoalCastBVHManager::collectRegularTransformUpdate(COW& reg_cow,
                                                        const Eigen::Isometry3d& pose)
 {
   const Eigen::Isometry3d& cur_tf = reg_cow.getCollisionObjectsTransform();
-  if (tesseract::common::almostEqualRelativeAndAbs(cur_tf, pose))
+  // Pose equality controls cache invalidation. Relative position tolerances can hide real motion.
+  if (cur_tf.matrix() == pose.matrix())
     return false;
 
   reg_cow.gjk_generation_++;
@@ -791,7 +792,7 @@ void CoalCastBVHManager::collectCastTransformUpdate(Link2CastCOW::iterator cast_
     return;
 
   // Read before setSweep overwrites the wrapper's pose.
-  const bool moved = !tesseract::common::almostEqualRelativeAndAbs(cow->getCollisionObjectsTransform(), pose1);
+  const bool moved = cow->getCollisionObjectsTransform().matrix() != pose1.matrix();
 
   // A disabled link takes its sweep as an enabled one does, so that it is the sweep the link is checked
   // along once enabled.
