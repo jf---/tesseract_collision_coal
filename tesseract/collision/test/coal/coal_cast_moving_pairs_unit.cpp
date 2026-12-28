@@ -10,6 +10,8 @@ TESSERACT_COMMON_IGNORE_WARNINGS_PUSH
 #include <memory>
 #include <string>
 #include <tuple>
+#include <utility>
+#include <coal/narrowphase/narrowphase_defaults.h>
 TESSERACT_COMMON_IGNORE_WARNINGS_POP
 
 #include <tesseract/collision/coal/coal_cast_managers.h>
@@ -49,6 +51,14 @@ void addBox(CoalCastBVHManager& checker,
             const Eigen::Isometry3d& shape_pose = Eigen::Isometry3d::Identity())
 {
   addShape(checker, link, std::make_shared<tesseract::geometry::Box>(BOX, BOX, BOX), shape_pose);
+}
+
+CollisionShapeConstPtr tetra(tesseract::common::VectorVector3d vertices)
+{
+  auto faces = std::make_shared<Eigen::VectorXi>(16);
+  *faces << 3, 1, 2, 3, 3, 0, 3, 2, 3, 0, 1, 3, 3, 0, 2, 1;
+  return std::make_shared<tesseract::geometry::ConvexMesh>(
+      std::make_shared<tesseract::common::VectorVector3d>(std::move(vertices)), faces);
 }
 
 constexpr double GAP = 0.05;
@@ -775,6 +785,109 @@ TEST(CoalCastMovingPairsUnit, NormalTurnsWithLinksThatRotateTogether)  // NOLINT
   EXPECT_NEAR((contact.nearest_points[1] - contact.nearest_points[0]).dot(contact.normal), contact.distance, 1e-6);
 }
 
+TEST(CoalCastMovingPairsUnit, SeparatesShortApproachFromGrazingMotion)  // NOLINT
+{
+  constexpr double radius = 0.1;
+  constexpr double travel = 0.0004;
+  for (const bool reverse : { false, true })
+  {
+    SCOPED_TRACE(reverse);
+    CoalCastBVHManager manager;
+    const auto sphere = std::make_shared<tesseract::geometry::Sphere>(radius);
+    addShape(manager, "target", sphere);
+    addShape(manager, "tool", sphere);
+    manager.setActiveCollisionObjects({ LinkId("tool") });
+    manager.setDefaultCollisionMargin(2 * GAP);
+    manager.setCollisionObjectsTransform("target", at(2 * radius + GAP + travel));
+    manager.setCollisionObjectsTransform("tool", at(reverse ? travel : 0), at(reverse ? 0 : travel));
+    const auto contact = onlyContact(manager);
+    const auto tool = slotOf(contact, "tool");
+    EXPECT_EQ(contact.cc_type[tool],
+              reverse ? ContinuousCollisionType::CCType_Time0 : ContinuousCollisionType::CCType_Time1);
+    EXPECT_EQ(contact.cc_time[tool], reverse ? 0.0 : 1.0);
+  }
+}
+
+TEST(CoalCastMovingPairsUnit, RotatingOffsetToolReachesTargetAtLastPose)  // NOLINT
+{
+  constexpr double radius = 0.1;
+  CoalCastBVHManager manager;
+  const auto sphere = std::make_shared<tesseract::geometry::Sphere>(radius);
+  addShape(manager, "target", sphere);
+  addShape(manager, "tool", sphere, at(1));
+  manager.setActiveCollisionObjects({ LinkId("tool") });
+  manager.setDefaultCollisionMargin(2 * GAP);
+  manager.setCollisionObjectsTransform("target", at(0, 1 + 2 * radius + GAP));
+  auto end = at(0);
+  end.linear() << 0, -1, 0, 1, 0, 0, 0, 0, 1;
+  manager.setCollisionObjectsTransform("tool", at(0), end);
+  const auto contact = onlyContact(manager);
+  const auto tool = slotOf(contact, "tool");
+  EXPECT_EQ(contact.cc_type[tool], ContinuousCollisionType::CCType_Time1);
+  EXPECT_EQ(contact.cc_time[tool], 1.0);
+}
+
+TEST(CoalCastMovingPairsUnit, FaceWitnessCanBeReconstructedFromBothPoses)  // NOLINT
+{
+  constexpr double radius = 0.1;
+  constexpr double half_width = 0.25;
+  // The GJK distance tolerance is one micrometre in this metre-scale fixture.
+  constexpr double witness_tolerance = 1e-6;
+  CoalCastBVHManager manager;
+  addShape(manager, "face", std::make_shared<tesseract::geometry::Box>(2 * half_width, 1, 2));
+  addShape(manager, "target", std::make_shared<tesseract::geometry::Sphere>(radius));
+  manager.setActiveCollisionObjects({ LinkId("face") });
+  manager.setDefaultCollisionMargin(2 * GAP);
+  manager.setCollisionObjectsTransform("target", at(0, 0.5 + radius + GAP, 0.75));
+  const auto start = at(0);
+  const auto end = at(1);
+  manager.setCollisionObjectsTransform("face", start, end);
+  const auto contact = onlyContact(manager);
+  const auto face = slotOf(contact, "face");
+  const auto& witness = contact.nearest_points[face];
+  const double time = contact.cc_time[face];
+  // Every point at time t has x >= t - half_width.
+  EXPECT_GE(time, 0.0);
+  EXPECT_LE(time, witness.x() + half_width + witness_tolerance);
+  if (contact.cc_type[face] == ContinuousCollisionType::CCType_Between)
+  {
+    ASSERT_TRUE(contact.cc_supports[face]);
+    const auto& supports = *contact.cc_supports[face];
+    const Eigen::Vector3d blend = (1 - time) * (start * supports.start_local) + time * (end * supports.end_local);
+    EXPECT_LT((blend - witness).norm(), witness_tolerance);
+    for (const auto& point : { supports.start_local, supports.end_local })
+    {
+      EXPECT_LE(std::abs(point.x()), half_width + witness_tolerance);
+      EXPECT_NEAR(point.y(), 0.5, witness_tolerance);
+      EXPECT_LE(std::abs(point.z()), 1 + witness_tolerance);
+    }
+  }
+}
+
+TEST(CoalCastMovingPairsUnit, SmallRotationKeepsDistinctSupportEdges)  // NOLINT
+{
+  constexpr double half = BOX / 2;
+  for (const double angle : { 0.0000005, 0.000002 })
+  {
+    SCOPED_TRACE(angle);
+    CoalCastBVHManager manager;
+    addBox(manager, "a");
+    addBox(manager, "b");
+    manager.setActiveCollisionObjects({ LinkId("b") });
+    manager.setDefaultCollisionMargin(2 * GAP);
+    manager.setCollisionObjectsTransform("a", aStart());
+    manager.setCollisionObjectsTransform("b",
+                                         bStart() * turnAbout(Eigen::Vector3d::Zero(), angle),
+                                         bStart() * turnAbout(Eigen::Vector3d::Zero(), -angle));
+    const auto contact = onlyContact(manager);
+    const auto b = slotOf(contact, "b");
+    ASSERT_TRUE(contact.cc_supports[b]);
+    // With a normal along -X each rotation exposes a different edge.
+    EXPECT_GE(contact.cc_supports[b]->start_local.y(), half);
+    EXPECT_LE(contact.cc_supports[b]->end_local.y(), -half);
+  }
+}
+
 TEST(CoalCastMovingPairsUnit, TurningBoxKeepsBothLinkLocalSupports)  // NOLINT
 {
   // Both cubes sit above their link origins. A quarter turn of the shape in b
@@ -1084,6 +1197,87 @@ TEST(CoalCastMovingPairsUnit, ContactIsCarriedByTheTimeItsHeldLinkHasTravelled) 
   // The normal points from the link in slot 0 to the link in slot 1.
   const Eigen::Vector3d slot0_to_slot1 = (p == 0U) ? towards_q : Eigen::Vector3d(-towards_q);
   EXPECT_LT((contact.normal - slot0_to_slot1).norm(), 1e-3);
+}
+
+TEST(CoalCastMovingPairsUnit, BoxEdgeWitnessRetainsContactHeight)  // NOLINT
+{
+  using namespace tesseract::geometry;
+  // At +/-atan(3/4), the front edges are at x=1.1, y=+/-0.2.
+  const double angle = std::atan2(3.0, 4.0);
+  const auto start = turnAbout(Eigen::Vector3d::Zero(), angle);
+  const auto end = turnAbout(Eigen::Vector3d::Zero(), -angle);
+  const double height = 0.4;
+  CoalCastBVHManager manager;
+  addShape(manager, "arm", std::make_shared<Box>(2, 1, 1.5));
+  addShape(manager, "probe", std::make_shared<Sphere>(0.125));
+  manager.setActiveCollisionObjects({ LinkId("arm") });
+  manager.setDefaultCollisionMargin(0.25);
+  manager.setCollisionObjectsTransform("arm", start, end);
+  manager.setCollisionObjectsTransform("probe", at(1.35, 0, height));
+  const auto contact = onlyContact(manager);
+  const auto arm = slotOf(contact, "arm");
+  ASSERT_TRUE(contact.cc_supports[arm]);
+  const auto& supports = *contact.cc_supports[arm];
+  const double t = contact.cc_time[arm];
+  const Eigen::Vector3d blend = (1 - t) * (start * supports.start_local) + t * (end * supports.end_local);
+  EXPECT_LE((blend - contact.nearest_points[arm]).norm(), coal::GJK_DEFAULT_TOLERANCE);
+}
+
+TEST(CoalCastMovingPairsUnit, ShortConvexSweepRetainsOffCentreTime)  // NOLINT
+{
+  // Each tip supports just one vertex. The closest point is a quarter
+  // of the way along a 0.4 mm segment, with a 0.1 mm gap.
+  constexpr double gap = 0.0001;
+  constexpr double travel = 4 * gap;
+  CoalCastBVHManager manager;
+  addShape(manager, "arm", tetra({ { 0, 0, 0 }, { -1, 1, -1 }, { -1, -1, -1 }, { -1, 0, 1 } }));
+  addShape(manager, "probe", tetra({ { gap, gap, 0 }, { 1, 0, 0 }, { 1, 1, 0 }, { 1, 0, 1 } }));
+  manager.setActiveCollisionObjects({ LinkId("arm") });
+  manager.setDefaultCollisionMargin(2 * gap);
+  manager.setCollisionObjectsTransform("arm", at(0), at(0, travel));
+  const auto contact = onlyContact(manager);
+  const auto arm = slotOf(contact, "arm");
+  EXPECT_NEAR(contact.distance, gap, coal::GJK_DEFAULT_TOLERANCE);
+  EXPECT_NEAR(contact.cc_time[arm] * travel, gap, coal::GJK_DEFAULT_TOLERANCE);
+}
+
+TEST(CoalCastMovingPairsUnit, RotatingEdgeRetainsItsWitnessLeverArm)  // NOLINT
+{
+  const auto start = Eigen::Isometry3d::Identity();
+  auto end = start;
+  end.linear() << 0, 0, 1, 0, 1, 0, -1, 0, 0;
+  // A 1 m support lever at the GJK distance tolerance.
+  constexpr double tolerance = coal::GJK_DEFAULT_TOLERANCE;
+  for (const double t : { 0.25, 0.5, 0.75 })
+    for (const double z : { 0.5 * (1 - t), 0.0, -0.5 * (1 - t) })
+    {
+      const double y = 2 * t;
+      CoalCastBVHManager manager;
+      addShape(manager, "arm", tetra({ { 1, 0, -0.75 }, { 1, 0, 0.75 }, { 0, 2, 1 }, { 0, 0, 0 } }));
+      addShape(
+          manager, "obstacle", tetra({ { 1.125, y, z }, { 1.5, y, z }, { 1.5, y + 0.25, z }, { 1.5, y, z + 0.25 } }));
+      manager.setActiveCollisionObjects({ LinkId("arm") });
+      manager.setDefaultCollisionMargin(0.25);
+      for (const bool penetration : { false, true })
+        for (const bool reverse : { false, true })
+        {
+          manager.setCollisionObjectsTransform("arm", reverse ? end : start, reverse ? start : end);
+          ContactRequest request(ContactTestType::ALL);
+          request.calculate_penetration = penetration;
+          const auto contact = onlyContact(manager, request);
+          const auto arm = slotOf(contact, "arm");
+          EXPECT_NEAR(contact.distance, 0.125, tolerance);
+          ASSERT_TRUE(contact.cc_supports[arm]);
+          const auto& supports = *contact.cc_supports[arm];
+          const auto& edge = reverse ? supports.end_local : supports.start_local;
+          const auto& tip = reverse ? supports.start_local : supports.end_local;
+          // The x=1 support joins the starting edge at y=0 to the final tip at y=2.
+          // At y=2t the edge has weight 1-t. Rotation about Y gives dx/dq = z.
+          EXPECT_NEAR(contact.cc_time[arm], reverse ? 1 - t : t, tolerance);
+          EXPECT_NEAR((1 - t) * edge.z(), z, tolerance);
+          EXPECT_LE(((1 - t) * edge + t * (end * tip) - contact.nearest_points[arm]).norm(), tolerance);
+        }
+    }
 }
 
 int main(int argc, char** argv)

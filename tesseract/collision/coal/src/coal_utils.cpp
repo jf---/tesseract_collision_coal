@@ -79,6 +79,9 @@ TESSERACT_COMMON_IGNORE_WARNINGS_POP
 #include <tesseract/collision/implicit_sdf_collision_solver.h>
 #include <tesseract/geometry/geometries.h>
 
+#include "coal_cast_interval.h"
+#include "coal_cast_face.h"
+
 namespace tesseract::collision::tesseract_collision_coal
 {
 namespace
@@ -456,7 +459,6 @@ CollisionGeometryPtr createShapePrimitive(const CollisionShapeConstPtr& geom)
   return shape;
 }
 
-constexpr double COAL_SUPPORT_FUNC_TOLERANCE = 0.01;
 constexpr double COAL_LENGTH_TOLERANCE = 0.001;
 constexpr double COAL_EPSILON = 1e-6;
 
@@ -469,37 +471,28 @@ void getAverageSupportFromConvex(const ConvexT* convex,
                                  coal::Vec3s& outpt,
                                  int& hint,
                                  coal::details::ShapeSupportData& support_data,
-                                 bool use_flat)
+                                 bool use_flat,
+                                 std::vector<coal::Vec3s>* face)
 {
   using IndexType = typename ConvexT::IndexType;
 
-  if (use_flat)
+  if (use_flat || convex->neighbors == nullptr)
   {
-    // Direction-independent O(V) scan: average all vertices whose support is
-    // tied (within COAL_EPSILON) for the maximum along localNormal. Used when
-    // penetration is not requested: GJK boolean/distance early-outs without EPA,
-    // leaving the shared warm-start seed poorly aimed, so the hill-climb below
-    // would be a net loss.
-    coal::Vec3s ptSum = coal::Vec3s::Zero();
-    double ptCount = 0.0;
-    double maxSupport = std::numeric_limits<double>::lowest();
+    // Use the final maximum for all ties, independent of vertex order.
+    outsupport = std::numeric_limits<double>::lowest();
     for (const auto& pt : *convex->points)
-    {
-      const double sup = pt.dot(localNormal);
-      if (sup > maxSupport + COAL_EPSILON)
+      outsupport = std::max(outsupport, pt.dot(localNormal));
+    outpt.setZero();
+    double count = 0;
+    for (const auto& pt : *convex->points)
+      if (pt.dot(localNormal) >= outsupport - COAL_EPSILON)
       {
-        ptCount = 1.0;
-        ptSum = pt;
-        maxSupport = sup;
+        if (face != nullptr)
+          face->push_back(pt);
+        outpt += pt;
+        ++count;
       }
-      else if (sup >= maxSupport - COAL_EPSILON)
-      {
-        ptCount += 1.0;
-        ptSum += pt;
-      }
-    }
-    outsupport = maxSupport;
-    outpt = ptSum / ptCount;
+    outpt /= count;
     return;
   }
 
@@ -507,13 +500,8 @@ void getAverageSupportFromConvex(const ConvexT* convex,
   coal::details::getShapeSupport<coal::details::SupportOptions::NoSweptSphere>(
       convex, localNormal, support, hint, support_data);
   const double maxSupport = support.dot(localNormal);
-
-  if (convex->neighbors == nullptr)
-  {
-    outsupport = maxSupport;
-    outpt = support;
-    return;
-  }
+  if (face != nullptr)
+    face->push_back(support);
 
   // Ensure visited is correctly sized. Coal's linear-path dispatch (V ≤ 32)
   // leaves the buffer untouched, so without this we could index out of bounds
@@ -546,6 +534,8 @@ void getAverageSupportFromConvex(const ConvexT* convex,
       support_data.visited[ip] = 1;
       if (pts[ip].dot(localNormal) >= maxSupport - COAL_EPSILON)
       {
+        if (face != nullptr)
+          face->push_back(pts[ip]);
         ptSum += pts[ip];
         ptCount += 1.0;
         traversal_stack.push_back(ip);
@@ -574,6 +564,7 @@ void getAverageSupportFromConvex(const ConvexT* convex,
  * Box, capsule, cone and cylinder resolve their axis-aligned ties by zeroing
  * the components of the unit @p localNormal within COAL_EPSILON.
  *
+ * @param face Optional collector for the tied vertices of a convex mesh.
  * @param hint In/out warm-start vertex index. On input, the starting vertex
  *             for hill-climb (typically the result of a previous call with a
  *             similar direction). On output, the extreme vertex index.
@@ -587,7 +578,8 @@ void GetAverageSupport(const coal::ShapeBase* shape,
                        coal::Vec3s& outpt,
                        int& hint,
                        coal::details::ShapeSupportData& support_data,
-                       bool use_flat)
+                       bool use_flat,
+                       std::vector<coal::Vec3s>* face = nullptr)
 {
   coal::Vec3s support_dir = localNormal;
   switch (shape->getNodeType())
@@ -597,7 +589,7 @@ void GetAverageSupport(const coal::ShapeBase* shape,
       const auto* convex = static_cast<const coal::ConvexBase32*>(shape);
       if (convex->points && !convex->points->empty())
       {
-        getAverageSupportFromConvex(convex, localNormal, outsupport, outpt, hint, support_data, use_flat);
+        getAverageSupportFromConvex(convex, localNormal, outsupport, outpt, hint, support_data, use_flat, face);
         return;
       }
       break;
@@ -607,7 +599,7 @@ void GetAverageSupport(const coal::ShapeBase* shape,
       const auto* convex = static_cast<const coal::ConvexBase16*>(shape);
       if (convex->points && !convex->points->empty())
       {
-        getAverageSupportFromConvex(convex, localNormal, outsupport, outpt, hint, support_data, use_flat);
+        getAverageSupportFromConvex(convex, localNormal, outsupport, outpt, hint, support_data, use_flat, face);
         return;
       }
       break;
@@ -666,14 +658,13 @@ static coal::details::ShapeSupportData& averagingScratch()
  * Uses the support-function approach of Bullet's calculateContinuousData: finds the shape's extreme points
  * along the contact normal at either end of the sweep, then classifies the contact time by which pose has
  * the greater support. A hull whose cast transform is the identity has one pose, whatever @p shape_tf1 and
- * the link origins say: its contact is reported between the ends, at the middle, with one resting point for
- * both.
+ * the underlying support say. Its contact is reported in the middle. Translating primitives
+ * use the interval of feasible times. For tied box and convex faces, reconstruct the
+ * actual witness from the two sets of supporting vertices before returning the time.
  *
  * @param hull The swept hull the narrowphase collided; its support hints seed the support queries
  * @param shape_tf0 The shape's pose at the start of the sweep
  * @param shape_tf1 The shape's pose at the end of the sweep, in the same frame
- * @param link_origin0 The origin of the shape's link, not of the shape, at the start of the sweep
- * @param link_origin1 The origin of the shape's link, not of the shape, at the end of the sweep
  * @param normal Unit contact normal pointing from this object toward the other
  * @param witness The narrowphase witness point on this object
  * @param use_flat Scan every vertex for the support instead of climbing from the hull's hints
@@ -681,8 +672,6 @@ static coal::details::ShapeSupportData& averagingScratch()
 static SweepWitness locateOnSweep(const CastHullShape& hull,
                                   const Eigen::Isometry3d& shape_tf0,
                                   const Eigen::Isometry3d& shape_tf1,
-                                  const Eigen::Vector3d& link_origin0,
-                                  const Eigen::Vector3d& link_origin1,
                                   const coal::Vec3s& normal,
                                   const Eigen::Vector3d& witness,
                                   bool use_flat)
@@ -725,6 +714,10 @@ static SweepWitness locateOnSweep(const CastHullShape& hull,
     return w;
   }
 
+  thread_local detail::SupportFaces faces;
+  for (auto& face : faces)
+    face.clear();
+
   double sup_local0 = 0;
   int hint0 = 0;
   if (!use_flat)
@@ -732,7 +725,7 @@ static SweepWitness locateOnSweep(const CastHullShape& hull,
     hint0 = hull.getHint0();
     avg_data.last_dir = hull.getSupportData0().last_dir;
   }
-  GetAverageSupport(underlying, normal_local0, sup_local0, w.pt_local0, hint0, avg_data, use_flat);
+  GetAverageSupport(underlying, normal_local0, sup_local0, w.pt_local0, hint0, avg_data, use_flat, &faces[0]);
 
   double sup_local1 = 0;
   int hint1 = 0;
@@ -741,37 +734,61 @@ static SweepWitness locateOnSweep(const CastHullShape& hull,
     hint1 = hull.getHint1();
     avg_data.last_dir = hull.getSupportData1().last_dir;
   }
-  GetAverageSupport(underlying, normal_local1, sup_local1, w.pt_local1, hint1, avg_data, use_flat);
+  GetAverageSupport(underlying, normal_local1, sup_local1, w.pt_local1, hint1, avg_data, use_flat, &faces[1]);
 
-  // Compare world-frame supports at the LINK origin as reference center,
-  // matching Bullet's compound-child treatment:
-  //
-  //   link_sup = sup_local + normal · link_origin
-  //
-  // Using the link origin (not the per-shape world center) avoids orbital-
-  // motion bias: when a multi-shape link rotates, each per-shape center
-  // orbits the link origin, adding a spurious translational term
-  // (normal · link_R * local_offset) to the comparison that differs between
-  // sub-shapes even though the link undergoes the same motion.  Bullet
-  // avoids this by building compound-child cast transforms at link level
-  // (no per-shape translation component); we replicate that here.
-  //
-  // For pure rotation: link_origin0 == link_origin1, so the dot-product
-  // terms cancel and the comparison reduces to sup_local1 vs sup_local0.
-  //
-  // For pure translation: sup_local0 == sup_local1 (same rotation ⇒ same
-  // local normal), so link_sup1 − link_sup0 = normal · (link_origin1 − link_origin0).
-  // A positive value means the shape's surface advances in the normal
-  // direction over the sweep → CCType_Time1, matching Bullet.
-  const double link_sup0 = sup_local0 + normal.dot(link_origin0);
-  const double link_sup1 = sup_local1 + normal.dot(link_origin1);
+  // A small turn may expose opposite edges even when both normal
+  // components lie inside the support averaging band. A shared, unresolved
+  // normal component still denotes a face, not a particular corner.
+  if (underlying->getNodeType() == coal::GEOM_BOX)
+  {
+    const auto& half = static_cast<const coal::Box*>(underlying)->halfSide;
+    // Two three-term dot products, measured on a unit direction.
+    constexpr double normal_roundoff = 4 * std::numeric_limits<double>::epsilon();
+    for (Eigen::Index axis = 0; axis < 3; ++axis)
+    {
+      if (std::abs(normal_local0[axis] - normal_local1[axis]) <= normal_roundoff)
+        continue;
+      if (w.pt_local0[axis] == 0 && std::abs(normal_local0[axis]) > normal_roundoff)
+        w.pt_local0[axis] = std::copysign(half[axis], normal_local0[axis]);
+      if (w.pt_local1[axis] == 0 && std::abs(normal_local1[axis]) > normal_roundoff)
+        w.pt_local1[axis] = std::copysign(half[axis], normal_local1[axis]);
+    }
+    sup_local0 = normal_local0.dot(w.pt_local0);
+    sup_local1 = normal_local1.dot(w.pt_local1);
+  }
 
-  if (link_sup0 - link_sup1 > COAL_SUPPORT_FUNC_TOLERANCE)
+  // Compare supports in one frame, including the shape's motion around
+  // its link origin. Subtract translations before projecting so a distant
+  // world origin does not erase the difference. Normal error only matters
+  // over the path between the supports.
+  const Eigen::Vector3d displacement = shape_tf1.translation() - shape_tf0.translation();
+  const Eigen::Vector3d travel = displacement + (shape_tf1.linear() * w.pt_local1 - shape_tf0.linear() * w.pt_local0);
+  const double gain = normal.dot(displacement) + (sup_local1 - sup_local0);
+  const double support_tie = COAL_EPSILON * travel.stableNorm();
+  const auto& cast = hull.getCastTransform();
+  const bool translation = cast.getRotation().isIdentity(0);
+  // A sphere sweeps a capsule even when its frame turns. Its witness
+  // projects onto the centre line independently of EPA normal error.
+  if (underlying->getNodeType() == coal::GEOM_SPHERE || (translation && std::abs(gain) <= support_tie))
+  {
+    const Eigen::Vector3d p = applyInverse(shape_tf0, witness);
+    if (const auto t = detail::translationTime(*underlying, p, cast.getTranslation()))
+    {
+      w.cc_time = *t;
+      w.cc_type = *t == 0 ? ContinuousCollisionType::CCType_Time0 :
+                  *t == 1 ? ContinuousCollisionType::CCType_Time1 :
+                            ContinuousCollisionType::CCType_Between;
+      if (translation)
+        w.pt_local0 = w.pt_local1 = p - *t * cast.getTranslation();
+      return w;
+    }
+  }
+  if (gain < -support_tie)
   {
     w.cc_time = 0;
     w.cc_type = ContinuousCollisionType::CCType_Time0;
   }
-  else if (link_sup1 - link_sup0 > COAL_SUPPORT_FUNC_TOLERANCE)
+  else if (gain > support_tie)
   {
     w.cc_time = 1;
     w.cc_type = ContinuousCollisionType::CCType_Time1;
@@ -787,13 +804,32 @@ static SweepWitness locateOnSweep(const CastHullShape& hull,
     // where α weights p0 (i.e., cc_time = 1-α = l0c/(l0c+l1c)).
     const Eigen::Vector3d shape_ptWorld0 = shape_tf0 * Eigen::Vector3d(w.pt_local0);
     const Eigen::Vector3d shape_ptWorld1 = shape_tf1 * Eigen::Vector3d(w.pt_local1);
-    const double l0c = (witness - shape_ptWorld0).norm();
-    const double l1c = (witness - shape_ptWorld1).norm();
+    const double l0c = (witness - shape_ptWorld0).stableNorm();
+    const double l1c = (witness - shape_ptWorld1).stableNorm();
 
-    if (l0c + l1c < COAL_LENGTH_TOLERANCE)
+    // Only coincident points are indistinguishable. A submillimetre
+    // chord can still have a unique, off-centre witness.
+    if (l0c + l1c == 0)
       w.cc_time = 0.5;
     else
       w.cc_time = std::clamp(l0c / (l0c + l1c), 0.0, 1.0);
+
+    if (underlying->getNodeType() == coal::GEOM_BOX)
+    {
+      const auto& half = static_cast<const coal::Box*>(underlying)->halfSide;
+      detail::boxFace(faces[0], w.pt_local0, half);
+      detail::boxFace(faces[1], w.pt_local1, half);
+    }
+
+    if (faces[0].size() > 1 || faces[1].size() > 1)
+    {
+      detail::resolveFaceWitness(
+          faces, cast, normal_local0, applyInverse(shape_tf0, witness), w.pt_local0, w.pt_local1, w.cc_time);
+      if (w.cc_time == 0)
+        w.cc_type = ContinuousCollisionType::CCType_Time0;
+      else if (w.cc_time == 1)
+        w.cc_type = ContinuousCollisionType::CCType_Time1;
+    }
   }
 
   return w;
@@ -1096,12 +1132,9 @@ static void populatePairSweepFields(ContactResult& contact,
   const Eigen::Isometry3d& swept_tf0 = pair.swept->getCollisionObjectsTransform();
   const Eigen::Isometry3d swept_shape_tf0 = toIsometry(pair.swept_object->getTransform());
   const Eigen::Isometry3d part_shape_tf0 = part.start * swept_shape_tf0;
-  const Eigen::Vector3d part_origin0 = part.start * swept_tf0.translation();
   SweepWitness swept_witness = locateOnSweep(*pair.hull,
                                              part_shape_tf0,
                                              part.motion * part_shape_tf0,
-                                             part_origin0,
-                                             part.motion * part_origin0,
                                              swept_to_held,
                                              contact.nearest_points[pair.swept_slot],
                                              use_flat);
@@ -1204,8 +1237,6 @@ void populateContinuousCollisionFields(ContactResult& contact,
     const SweepWitness w = locateOnSweep(*cast_shape,
                                          shape_tf0,
                                          shape_tf1,
-                                         contact.transform[i].translation(),
-                                         contact.cc_transform[i].translation(),
                                          normal_world,
                                          contact.nearest_points[i],
                                          use_flat);
