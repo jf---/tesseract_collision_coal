@@ -35,6 +35,7 @@ TESSERACT_COMMON_IGNORE_WARNINGS_POP
 #include <tesseract/collision/coal/coal_factories.h>
 #include <tesseract/collision/coal/coal_utils.h>
 #include <tesseract/collision/continuous_contact_manager.h>
+#include <tesseract/collision/discrete_contact_manager.h>
 
 using namespace tesseract::common;
 
@@ -51,7 +52,48 @@ std::string joinErrors(const std::vector<std::string>& errors)
     msg += e + "\n";
   return msg;
 }
+
+template <typename Factory>
+struct WithoutSchema : Factory
+{
+  using Factory::createImpl;
+};
+
+template <typename Factory>
+void expectRetiredTraversalRejected()
+{
+  const Factory factory;
+  EXPECT_EQ(factory.schema().find("collision_traversal"), nullptr);
+  for (const char* value : { "leaf_box", "as_built", "leaf", "null" })
+  {
+    SCOPED_TRACE(value);
+    const YAML::Node config = YAML::Load(std::string("collision_traversal: ") + value);
+    const auto expect_rejection = [](auto create) {
+      try
+      {
+        static_cast<void>(create());
+        ADD_FAILURE() << "Factory accepted a retired traversal option";
+      }
+      catch (const PropertyTreeValidationError& error)
+      {
+        EXPECT_NE(std::string(error.what()).find("collision_traversal"), std::string::npos) << error.what();
+      }
+    };
+    expect_rejection([&] { return factory.create("invalid", config); });
+    expect_rejection([&] { return WithoutSchema<Factory>().createImpl("invalid", PropertyTree::fromYAML(config)); });
+  }
+}
 }  // namespace
+
+TEST(CoalFactorySchemaUnit, DiscreteRejectsRetiredTraversal)  // NOLINT
+{
+  expectRetiredTraversalRejected<tesseract::collision::tesseract_collision_coal::CoalDiscreteBVHManagerFactory>();
+}
+
+TEST(CoalFactorySchemaUnit, CastRejectsRetiredTraversal)  // NOLINT
+{
+  expectRetiredTraversalRejected<tesseract::collision::tesseract_collision_coal::CoalCastBVHManagerFactory>();
+}
 
 TEST(CoalFactorySchemaUnit, DiscreteAcceptsNoConfig)  // NOLINT
 {
@@ -190,7 +232,8 @@ TEST(CoalFactorySchemaUnit, CastFactorySchemaDeclaresItsKeys)  // NOLINT
   const tesseract::collision::tesseract_collision_coal::CoalCastBVHManagerFactory factory;
   const PropertyTree schema = factory.schema();
 
-  ASSERT_EQ(schema.size(), 4U);
+  ASSERT_EQ(schema.size(), 3U);
+  EXPECT_NE(schema.find("closest_query"), nullptr);
   const auto expect_default = [&schema](const char* key, bool expected) {
     const auto default_value = schema.at(key).getAttribute(property_attribute::DEFAULT);
     ASSERT_TRUE(default_value.has_value()) << key;
@@ -202,14 +245,14 @@ TEST(CoalFactorySchemaUnit, CastFactorySchemaDeclaresItsKeys)  // NOLINT
   expect_default("relative_cast", tesseract::collision::tesseract_collision_coal::kDefaultRelativeCast);
 }
 
-TEST(CoalFactorySchemaUnit, DiscreteFactorySchemaDeclaresOnlyQueryOptionKeys)  // NOLINT
+TEST(CoalFactorySchemaUnit, DiscreteFactorySchemaDeclaresOnlyClosestQuery)  // NOLINT
 {
-  // The discrete manager takes the two query option keys and nothing else; d_arc_compensation is cast-only.
+  // The discrete manager takes only closest_query. The two cast settings remain cast-only.
   const tesseract::collision::tesseract_collision_coal::CoalDiscreteBVHManagerFactory factory;
   const PropertyTree schema = factory.schema();
-  EXPECT_EQ(schema.size(), 2U);
+  EXPECT_EQ(schema.size(), 1U);
   EXPECT_NE(schema.find("closest_query"), nullptr);
-  EXPECT_NE(schema.find("collision_traversal"), nullptr);
+  EXPECT_EQ(schema.find("collision_traversal"), nullptr);
 }
 
 int main(int argc, char** argv)

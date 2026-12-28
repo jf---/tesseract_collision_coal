@@ -1,6 +1,6 @@
 /**
  * @file coal_query_options_unit.cpp
- * @brief The closest_query and collision_traversal factory keys, and the leaf-box traversal ablation
+ * @brief The closest_query factory key and contact equivalence under validation
  *
  * @par License
  * Software License Agreement (Apache License)
@@ -20,6 +20,8 @@
 #include <tesseract/common/macros.h>
 TESSERACT_COMMON_IGNORE_WARNINGS_PUSH
 #include <gtest/gtest.h>
+#include <cmath>
+#include <memory>
 #include <random>
 #include <string>
 #include <yaml-cpp/yaml.h>
@@ -31,6 +33,7 @@ TESSERACT_COMMON_IGNORE_WARNINGS_POP
 #include <tesseract/collision/coal/coal_factories.h>
 #include <tesseract/collision/coal/coal_query_options.h>
 #include <tesseract/collision/coal/coal_utils.h>
+#include <tesseract/collision/contact_result_validator.h>
 
 #include "coal_query_arm_fixture.hpp"
 
@@ -86,18 +89,31 @@ void expectDistanceWithLeafBoxRefusedAtCreation()
     static_cast<void>(factory.create("invalid", config));
     FAIL() << "Expected closest_query: distance with collision_traversal: leaf_box to be refused";
   }
-  catch (const CoalQueryOptionsError& exception)
+  catch (const PropertyTreeValidationError& exception)
   {
     const std::string message = exception.what();
-    EXPECT_NE(message.find("closest_query"), std::string::npos) << message;
-    EXPECT_NE(message.find("distance"), std::string::npos) << message;
     EXPECT_NE(message.find("collision_traversal"), std::string::npos) << message;
-    EXPECT_NE(message.find("leaf_box"), std::string::npos) << message;
   }
 }
 
-/// Two contact vectors from the same poses, field by field. Bitwise: a contact the ablation keeps runs the
-/// same leaf GJK, from the same bounding-volume guess, as the as-built traversal.
+// A validator must see every candidate. A distance-configured manager must therefore produce exactly
+// the same contacts as the default traversal here, including when a different triangle is closest.
+struct FiniteDistance : ContactResultValidator
+{
+  bool operator()(const ContactResult& contact) const override { return std::isfinite(contact.distance); }
+};
+
+template <typename Manager>
+ContactResultVector validatedContacts(Manager& manager, ContactTestType type)
+{
+  ContactRequest request(type);
+  request.is_valid = std::make_shared<FiniteDistance>();
+  ContactResultMap results;
+  manager.contactTest(results, request);
+  ContactResultVector flat;
+  results.flattenCopyResults(flat);
+  return flat;
+}
 void expectSameContacts(const ContactResultVector& expected,
                         const ContactResultVector& actual,
                         const std::string& where)
@@ -107,11 +123,15 @@ void expectSameContacts(const ContactResultVector& expected,
   {
     EXPECT_EQ(expected[i].link_ids[0], actual[i].link_ids[0]) << where;
     EXPECT_EQ(expected[i].link_ids[1], actual[i].link_ids[1]) << where;
+    EXPECT_EQ(expected[i].shape_id[0], actual[i].shape_id[0]) << where;
+    EXPECT_EQ(expected[i].shape_id[1], actual[i].shape_id[1]) << where;
     EXPECT_EQ(expected[i].subshape_id[0], actual[i].subshape_id[0]) << where;
     EXPECT_EQ(expected[i].subshape_id[1], actual[i].subshape_id[1]) << where;
     EXPECT_EQ(expected[i].distance, actual[i].distance) << where;
     EXPECT_TRUE(expected[i].nearest_points[0] == actual[i].nearest_points[0]) << where;
     EXPECT_TRUE(expected[i].nearest_points[1] == actual[i].nearest_points[1]) << where;
+    EXPECT_TRUE(expected[i].nearest_points_local[0] == actual[i].nearest_points_local[0]) << where;
+    EXPECT_TRUE(expected[i].nearest_points_local[1] == actual[i].nearest_points_local[1]) << where;
     EXPECT_TRUE(expected[i].normal == actual[i].normal) << where;
   }
 }
@@ -135,24 +155,22 @@ TEST(CoalQueryOptionsUnit, DefaultIsThePluginAsBuilt)  // NOLINT
 {
   const CoalQueryOptions options;
   EXPECT_EQ(options.closestQuery(), ClosestQuery::COLLIDE);
-  EXPECT_EQ(options.collisionTraversal(), CollisionTraversal::AS_BUILT);
   EXPECT_EQ(CoalDiscreteBVHManager().getQueryOptions(), options);
   EXPECT_EQ(CoalCastBVHManager().getQueryOptions(), options);
 }
 
-TEST(CoalQueryOptionsUnit, BuildRefusesDistanceWithLeafBox)  // NOLINT
+TEST(CoalQueryOptionsUnit, BuildRefusesUnknownQueries)  // NOLINT
 {
-  EXPECT_THROW(CoalQueryOptions::build(ClosestQuery::DISTANCE, CollisionTraversal::LEAF_BOX),  // NOLINT
-               CoalQueryOptionsError);
-  EXPECT_NO_THROW(CoalQueryOptions::build(ClosestQuery::DISTANCE, CollisionTraversal::AS_BUILT));  // NOLINT
-  EXPECT_NO_THROW(CoalQueryOptions::build(ClosestQuery::COLLIDE, CollisionTraversal::LEAF_BOX));   // NOLINT
+  EXPECT_THROW(CoalQueryOptions::build(static_cast<ClosestQuery>(-1)), CoalQueryOptionsError);  // NOLINT
+  EXPECT_NO_THROW(CoalQueryOptions::build(ClosestQuery::DISTANCE));                             // NOLINT
+  EXPECT_NO_THROW(CoalQueryOptions::build(ClosestQuery::COLLIDE));                              // NOLINT
 }
 
-TEST(CoalQueryOptionsUnit, FromNamesRefusesUnknownValuesByName)  // NOLINT
+TEST(CoalQueryOptionsUnit, FromNameRefusesUnknownValuesByName)  // NOLINT
 {
   try
   {
-    static_cast<void>(CoalQueryOptions::fromNames("nearest", "as_built"));
+    static_cast<void>(CoalQueryOptions::fromName("nearest"));
     FAIL() << "Expected an unknown closest_query to be refused";
   }
   catch (const CoalQueryOptionsError& exception)
@@ -161,27 +179,16 @@ TEST(CoalQueryOptionsUnit, FromNamesRefusesUnknownValuesByName)  // NOLINT
     EXPECT_NE(message.find("closest_query"), std::string::npos) << message;
     EXPECT_NE(message.find("nearest"), std::string::npos) << message;
   }
-  try
-  {
-    static_cast<void>(CoalQueryOptions::fromNames("collide", "leaf"));
-    FAIL() << "Expected an unknown collision_traversal to be refused";
-  }
-  catch (const CoalQueryOptionsError& exception)
-  {
-    const std::string message = exception.what();
-    EXPECT_NE(message.find("collision_traversal"), std::string::npos) << message;
-    EXPECT_NE(message.find("leaf"), std::string::npos) << message;
-  }
 }
 
-TEST(CoalQueryOptionsUnit, BothFactorySchemasDeclareBothKeys)  // NOLINT
+TEST(CoalQueryOptionsUnit, BothFactorySchemasDeclareClosestQuery)  // NOLINT
 {
   const PropertyTree discrete = CoalDiscreteBVHManagerFactory().schema();
   const PropertyTree cast = CoalCastBVHManagerFactory().schema();
   for (const PropertyTree* schema : { &discrete, &cast })
   {
     EXPECT_EQ(defaultOf(*schema, "closest_query"), "collide");
-    EXPECT_EQ(defaultOf(*schema, "collision_traversal"), "as_built");
+    EXPECT_EQ(schema->find("collision_traversal"), nullptr);
   }
   // d_arc_compensation and relative_cast stay cast-only
   for (const char* key : { "d_arc_compensation", "relative_cast" })
@@ -189,26 +196,23 @@ TEST(CoalQueryOptionsUnit, BothFactorySchemasDeclareBothKeys)  // NOLINT
     EXPECT_EQ(discrete.find(key), nullptr) << key;
     EXPECT_NE(cast.find(key), nullptr) << key;
   }
-  EXPECT_EQ(discrete.size(), 2U);
-  EXPECT_EQ(cast.size(), 4U);
+  EXPECT_EQ(discrete.size(), 1U);
+  EXPECT_EQ(cast.size(), 3U);
 }
 
 TEST(CoalQueryOptionsUnit, DiscreteFactoryRefusesUnknownValues)  // NOLINT
 {
   expectUnknownValueRefusedAtCreation<CoalDiscreteBVHManagerFactory>("closest_query", "nearest");
-  expectUnknownValueRefusedAtCreation<CoalDiscreteBVHManagerFactory>("collision_traversal", "leaf");
 }
 
 TEST(CoalQueryOptionsUnit, CastFactoryRefusesUnknownValues)  // NOLINT
 {
   expectUnknownValueRefusedAtCreation<CoalCastBVHManagerFactory>("closest_query", "nearest");
-  expectUnknownValueRefusedAtCreation<CoalCastBVHManagerFactory>("collision_traversal", "leaf");
 }
 
 TEST(CoalQueryOptionsUnit, DiscreteFactoryRefusesUnknownKeys)  // NOLINT
 {
-  // The discrete schema now has keys, so like the cast schema it rejects an undeclared one, d_arc_compensation
-  // among them.
+  // The discrete schema rejects undeclared keys, including cast-only settings.
   const CoalDiscreteBVHManagerFactory factory;
   for (const char* config : { "not_a_real_key: true", "d_arc_compensation: false" })
   {
@@ -238,18 +242,21 @@ TEST(CoalQueryOptionsUnit, CastFactoryRefusesDistanceWithLeafBox)  // NOLINT
 
 TEST(CoalQueryOptionsUnit, FactoriesPassOptionsToTheManagerAndCloneKeepsThem)  // NOLINT
 {
-  const auto distance = CoalQueryOptions::build(ClosestQuery::DISTANCE, CollisionTraversal::AS_BUILT);
-  const auto leaf_box = CoalQueryOptions::build(ClosestQuery::COLLIDE, CollisionTraversal::LEAF_BOX);
+  const auto distance = CoalQueryOptions::build(ClosestQuery::DISTANCE);
 
   auto discrete = CoalDiscreteBVHManagerFactory().create("d", YAML::Load("{closest_query: distance}"));
   ASSERT_NE(discrete, nullptr);
   EXPECT_EQ(dynamic_cast<CoalDiscreteBVHManager&>(*discrete).getQueryOptions(), distance);
   EXPECT_EQ(dynamic_cast<CoalDiscreteBVHManager&>(*discrete->clone()).getQueryOptions(), distance);
 
-  auto cast = CoalCastBVHManagerFactory().create("c", YAML::Load("{collision_traversal: leaf_box}"));
+  auto cast = CoalCastBVHManagerFactory().create("c", YAML::Load("{closest_query: distance}"));
   ASSERT_NE(cast, nullptr);
-  EXPECT_EQ(dynamic_cast<CoalCastBVHManager&>(*cast).getQueryOptions(), leaf_box);
-  EXPECT_EQ(dynamic_cast<CoalCastBVHManager&>(*cast->clone()).getQueryOptions(), leaf_box);
+  EXPECT_EQ(dynamic_cast<CoalCastBVHManager&>(*cast).getQueryOptions(), distance);
+  EXPECT_EQ(dynamic_cast<CoalCastBVHManager&>(*cast->clone()).getQueryOptions(), distance);
+
+  auto collide = CoalCastBVHManagerFactory().create("explicit", YAML::Load("closest_query: collide"));
+  ASSERT_NE(collide, nullptr);
+  EXPECT_EQ(dynamic_cast<CoalCastBVHManager&>(*collide).getQueryOptions(), CoalQueryOptions());
 
   // An omitted config is the plugin as built
   auto plain = CoalDiscreteBVHManagerFactory().create("p", YAML::Node());
@@ -257,49 +264,42 @@ TEST(CoalQueryOptionsUnit, FactoriesPassOptionsToTheManagerAndCloneKeepsThem)  /
   EXPECT_EQ(dynamic_cast<CoalDiscreteBVHManager&>(*plain).getQueryOptions(), CoalQueryOptions());
 }
 
-TEST(CoalQueryOptionsUnit, PairRequestCarriesTheTraversal)  // NOLINT
+TEST(CoalQueryOptionsUnit, PairRequestUsesDefaultTraversal)  // NOLINT
 {
-  const coal::CollisionRequest as_built = makePairCollisionRequest(CoalQueryOptions());
-  EXPECT_FALSE(as_built.test_leaf_bv);
-  EXPECT_EQ(as_built.break_distance, coal::CollisionRequest().break_distance);
-
-  const coal::CollisionRequest leaf_box =
-      makePairCollisionRequest(CoalQueryOptions::build(ClosestQuery::COLLIDE, CollisionTraversal::LEAF_BOX));
-  EXPECT_TRUE(leaf_box.test_leaf_bv);
-  EXPECT_EQ(leaf_box.break_distance, leaf_box.collision_distance_threshold);
-
-  // Everything else is the as-built request
-  coal::CollisionRequest restored = leaf_box;
-  restored.test_leaf_bv = as_built.test_leaf_bv;
-  restored.break_distance = as_built.break_distance;
-  EXPECT_TRUE(restored == as_built);
+  // Only solver settings differ from Coal's defaults. Compare the full request, including box pruning.
+  coal::CollisionRequest expected;
+  expected.gjk_variant = coal::GJKVariant::NesterovAcceleration;
+  expected.gjk_convergence_criterion = coal::GJKConvergenceCriterion::DualityGap;
+  expected.gjk_convergence_criterion_type = coal::GJKConvergenceCriterionType::Relative;
+  expected.gjk_initial_guess = coal::BoundingVolumeGuess;
+  EXPECT_TRUE(makePairCollisionRequest() == expected);
 }
 
-TEST(CoalQueryOptionsUnit, LeafBoxArmEqualsAsBuiltArmOnSeededDiscreteSweep)  // NOLINT
+TEST(CoalQueryOptionsUnit, ValidatedDistancePreservesContactsOnSeededDiscreteSweep)  // NOLINT
 {
   std::mt19937 rng(coal_query_arm_fixture::SWEEP_SEED);
-  const auto leaf_box = CoalQueryOptions::build(ClosestQuery::COLLIDE, CollisionTraversal::LEAF_BOX);
   std::size_t contacts = 0;
   std::size_t clear_poses = 0;
   for (const auto& probe : coal_query_arm_fixture::makeProbeShapes())
   {
     CoalDiscreteBVHManager as_built_manager("as_built");
-    CoalDiscreteBVHManager leaf_box_manager("leaf_box", leaf_box);
+    auto factory_manager = CoalDiscreteBVHManagerFactory().create("distance", YAML::Load("closest_query: distance"));
+    ASSERT_NE(factory_manager, nullptr);
     addSweepLinks(as_built_manager, probe);
-    addSweepLinks(leaf_box_manager, probe);
+    addSweepLinks(*factory_manager, probe);
     for (const double margin : SWEEP_MARGINS_M)
     {
       as_built_manager.setDefaultCollisionMargin(margin);
-      leaf_box_manager.setDefaultCollisionMargin(margin);
+      factory_manager->setDefaultCollisionMargin(margin);
       for (int k = 0; k < SWEEP_POSES; ++k)
       {
         const Eigen::Isometry3d pose = coal_query_arm_fixture::randomPose(rng);
         as_built_manager.setCollisionObjectsTransform("probe_link", pose);
-        leaf_box_manager.setCollisionObjectsTransform("probe_link", pose);
+        factory_manager->setCollisionObjectsTransform("probe_link", pose);
         for (const auto type : { ContactTestType::ALL, ContactTestType::CLOSEST, ContactTestType::FIRST })
         {
           const auto expected = coal_query_arm_fixture::runContactTest(as_built_manager, type);
-          const auto actual = coal_query_arm_fixture::runContactTest(leaf_box_manager, type);
+          const auto actual = validatedContacts(*factory_manager, type);
           expectSameContacts(expected,
                              actual,
                              "shape " + std::to_string(static_cast<int>(probe->getType())) + " margin " +
@@ -316,32 +316,31 @@ TEST(CoalQueryOptionsUnit, LeafBoxArmEqualsAsBuiltArmOnSeededDiscreteSweep)  // 
   EXPECT_GT(clear_poses, 100U);
 }
 
-TEST(CoalQueryOptionsUnit, LeafBoxArmEqualsAsBuiltArmOnSeededCastSweep)  // NOLINT
+TEST(CoalQueryOptionsUnit, ValidatedDistancePreservesContactsOnSeededCastSweep)  // NOLINT
 {
   std::mt19937 rng(coal_query_arm_fixture::SWEEP_SEED + 1U);
-  const auto leaf_box = CoalQueryOptions::build(ClosestQuery::COLLIDE, CollisionTraversal::LEAF_BOX);
   std::size_t contacts = 0;
   for (const auto& probe : coal_query_arm_fixture::makeProbeShapes())
   {
     CoalCastBVHManager as_built_manager("as_built");
-    CoalCastBVHManager leaf_box_manager(
-        "leaf_box", kDefaultDArcCompensation, kDefaultRelativeCast, leaf_box);
+    auto factory_manager = CoalCastBVHManagerFactory().create("distance", YAML::Load("closest_query: distance"));
+    ASSERT_NE(factory_manager, nullptr);
     addSweepLinks(as_built_manager, probe);
-    addSweepLinks(leaf_box_manager, probe);
+    addSweepLinks(*factory_manager, probe);
     for (const double margin : SWEEP_MARGINS_M)
     {
       as_built_manager.setDefaultCollisionMargin(margin);
-      leaf_box_manager.setDefaultCollisionMargin(margin);
+      factory_manager->setDefaultCollisionMargin(margin);
       for (int k = 0; k < SWEEP_POSES / 3; ++k)
       {
         const Eigen::Isometry3d start = coal_query_arm_fixture::randomPose(rng);
         const Eigen::Isometry3d end = coal_query_arm_fixture::randomPose(rng);
         as_built_manager.setCollisionObjectsTransform("probe_link", start, end);
-        leaf_box_manager.setCollisionObjectsTransform("probe_link", start, end);
+        factory_manager->setCollisionObjectsTransform("probe_link", start, end);
         for (const auto type : { ContactTestType::ALL, ContactTestType::CLOSEST, ContactTestType::FIRST })
         {
           const auto expected = coal_query_arm_fixture::runContactTest(as_built_manager, type);
-          const auto actual = coal_query_arm_fixture::runContactTest(leaf_box_manager, type);
+          const auto actual = validatedContacts(*factory_manager, type);
           expectSameContacts(expected,
                              actual,
                              "cast shape " + std::to_string(static_cast<int>(probe->getType())) + " margin " +

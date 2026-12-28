@@ -1234,7 +1234,7 @@ bool pairSweepsFirst(coal::Scalar size1, coal::Scalar size2, const std::string& 
   return size1 < size2 || (!(size2 < size1) && link1 > link2);
 }
 
-coal::CollisionRequest makePairCollisionRequest(const CoalQueryOptions& query_options)
+coal::CollisionRequest makePairCollisionRequest()
 {
   coal::CollisionRequest col_request;
   // NesterovAcceleration + DualityGap/Relative for both cast and discrete pairs.
@@ -1247,13 +1247,6 @@ coal::CollisionRequest makePairCollisionRequest(const CoalQueryOptions& query_op
   // guess mode does not depend on that branch having run. Coal constructs a request with a single constant
   // direction, which every leaf of a multi-leaf pair would then share.
   col_request.gjk_initial_guess = coal::BoundingVolumeGuess;
-  if (query_options.collisionTraversal() == CollisionTraversal::LEAF_BOX)
-  {
-    // Ablation (coal-leafbox): box-test each leaf before its triangle test, and prune a box pair once its
-    // separating-axis gap exceeds the contact threshold instead of Coal's 1 mm default break distance.
-    col_request.test_leaf_bv = true;
-    col_request.break_distance = col_request.collision_distance_threshold;
-  }
   return col_request;
 }
 
@@ -1404,7 +1397,7 @@ static CollisionCacheEntry makeCacheEntry(const coal::CollisionObject& co1,
     geometry2 = sweeps_first ? held_shape : static_cast<const coal::CollisionGeometry*>(pair_hull);
   }
 
-  CollisionCacheEntry entry{ makePairCollisionRequest(query_options),
+  CollisionCacheEntry entry{ makePairCollisionRequest(),
                              coal::ComputeCollision(geometry1, geometry2),
                              hull1 != nullptr || hull2 != nullptr,
                              isMultiLeaf(*geometry1) || isMultiLeaf(*geometry2) };

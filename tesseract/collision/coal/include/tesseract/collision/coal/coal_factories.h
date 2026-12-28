@@ -34,8 +34,8 @@ namespace tesseract::collision::tesseract_collision_coal
  * @details
  * The config and its parameters shown below are optional.
  * The values shown below are the defaults that will be used.
- * closest_query: collide | distance. collision_traversal: as_built | leaf_box.
- * distance together with leaf_box is refused at creation.
+ * closest_query selects collide (default) or distance. Distance applies to unfiltered CLOSEST requests
+ * on mesh-shape pairs with a nonnegative margin. Other requests use collide.
  *
  * Example Yaml Config:
  *
@@ -44,7 +44,6 @@ namespace tesseract::collision::tesseract_collision_coal
  *        class: CoalDiscreteBVHManagerFactory
  *        config:
  *          closest_query: collide
- *          collision_traversal: as_built
  */
 class CoalDiscreteBVHManagerFactory : public DiscreteContactManagerFactory
 {
@@ -71,7 +70,6 @@ protected:
  *          d_arc_compensation: false
  *          relative_cast: true
  *          closest_query: collide
- *          collision_traversal: as_built
  *
  * `d_arc_compensation` pads every swept hull by the arc sagitta of its rotation: a moving link's hull by
  * that of the link's turn in the world, and under relative cast the hull of a pair of two moving links by
@@ -84,7 +82,7 @@ protected:
  * is not, and CoalCastBVHManager states where each reads too far. Two entries of this factory with different
  * configs give both, selected by name. See kDefaultRelativeCast.
  *
- * closest_query and collision_traversal take the values listed on CoalDiscreteBVHManagerFactory.
+ * closest_query takes the values listed on CoalDiscreteBVHManagerFactory.
  */
 class CoalCastBVHManagerFactory : public ContinuousContactManagerFactory
 {

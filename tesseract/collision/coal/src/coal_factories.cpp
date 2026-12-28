@@ -57,27 +57,19 @@ constexpr const char* kRelativeCastKey = "relative_cast";
 
 using tesseract::collision::tesseract_collision_coal::ClosestQuery;
 using tesseract::collision::tesseract_collision_coal::CoalQueryOptions;
-using tesseract::collision::tesseract_collision_coal::CollisionTraversal;
 using tesseract::collision::tesseract_collision_coal::kClosestQueryKey;
-using tesseract::collision::tesseract_collision_coal::kCollisionTraversalKey;
 using tesseract::collision::tesseract_collision_coal::toName;
 
-/** @brief The query option keys both factories accept, with their defaults and allowed values */
+/** @brief The closest query shared by both factories */
 tesseract::common::PropertyTree coalQueryOptionsSchema()
 {
   // clang-format off
   return tesseract::common::PropertyTreeBuilder()
       .attribute(tesseract::common::property_attribute::TYPE, tesseract::common::property_type::CONTAINER)
       .string(kClosestQueryKey)
-          .doc("How a CLOSEST request is answered on a mesh-shape pair: collide (as built) or distance")
+          .doc("Use distance for unfiltered CLOSEST mesh-shape queries with a nonnegative margin, or collide (default)")
           .defaultVal(toName(ClosestQuery::COLLIDE))
           .enumValues({ std::string(toName(ClosestQuery::COLLIDE)), std::string(toName(ClosestQuery::DISTANCE)) })
-          .done()
-      .string(kCollisionTraversalKey)
-          .doc("Collision traversal of every per-pair collision request: as_built or leaf_box (ablation)")
-          .defaultVal(toName(CollisionTraversal::AS_BUILT))
-          .enumValues({ std::string(toName(CollisionTraversal::AS_BUILT)),
-                        std::string(toName(CollisionTraversal::LEAF_BOX)) })
           .done()
       .build();
   // clang-format on
@@ -109,20 +101,16 @@ tesseract::common::PropertyTree coalCastBVHManagerFactorySchema()
   // clang-format on
 }
 
-/** @brief A string config value, or the given default when the config leaves the schema default unapplied */
-std::string configString(const tesseract::common::PropertyTree& config, std::string_view key, std::string_view fallback)
-{
-  if (const auto* value = config.find(key); value != nullptr && !value->isNull())
-    return value->as<std::string>();
-  return std::string(fallback);
-}
-
-/** @throws CoalQueryOptionsError naming the key and value of an unknown value, or of a refused combination */
+/** @brief Parse the closest query and reject obsolete configurations. */
 CoalQueryOptions parseQueryOptions(const tesseract::common::PropertyTree& config)
 {
-  return CoalQueryOptions::fromNames(
-      configString(config, kClosestQueryKey, toName(ClosestQuery::COLLIDE)),
-      configString(config, kCollisionTraversalKey, toName(CollisionTraversal::AS_BUILT)));
+  // Null values can reach createImpl even through the public factory. Reject the key consistently.
+  if (config.find("collision_traversal") != nullptr)
+    throw tesseract::common::PropertyTreeValidationError({ "Remove the unsupported collision_traversal key." });
+  const auto* value = config.find(kClosestQueryKey);
+  if (value == nullptr || value->isNull())
+    return {};
+  return CoalQueryOptions::fromName(value->as<std::string>());
 }
 }  // namespace
 

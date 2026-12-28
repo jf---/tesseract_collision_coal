@@ -57,7 +57,7 @@ constexpr double FACE_PROBE_DEPTH_M = 0.01;
 
 const CoalQueryOptions& distanceArm()
 {
-  static const CoalQueryOptions options = CoalQueryOptions::build(ClosestQuery::DISTANCE, CollisionTraversal::AS_BUILT);
+  static const CoalQueryOptions options = CoalQueryOptions::build(ClosestQuery::DISTANCE);
   return options;
 }
 
@@ -137,7 +137,7 @@ TEST(CoalClosestDistanceUnit, DistanceRequestCopiesCollisionSolverSettings)  // 
 
   // The pair request the plugin builds: its three set fields reach the distance request, and the initial
   // guess stays the DistanceRequest default (a remaining difference between the arms, not a tolerance)
-  const coal::CollisionRequest pair_request = makePairCollisionRequest(distanceArm());
+  const coal::CollisionRequest pair_request = makePairCollisionRequest();
   const coal::DistanceRequest pair_distance = makeClosestDistanceRequest(pair_request, margin);
   EXPECT_EQ(pair_distance.gjk_variant, coal::GJKVariant::NesterovAcceleration);
   EXPECT_EQ(pair_distance.gjk_convergence_criterion, coal::GJKConvergenceCriterion::DualityGap);

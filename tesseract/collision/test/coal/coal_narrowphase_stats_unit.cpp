@@ -44,11 +44,6 @@ constexpr double WIDE_MARGIN_M = 10.0;
 /// Margin of the triangle fixtures (m)
 constexpr double TRIANGLE_MARGIN_M = 0.05;
 
-CoalQueryOptions arm(ClosestQuery closest_query, CollisionTraversal traversal)
-{
-  return CoalQueryOptions::build(closest_query, traversal);
-}
-
 tesseract::geometry::Mesh::Ptr makeMesh(const tesseract::common::VectorVector3d& vertices,
                                         const std::vector<std::array<int, 3>>& triangles)
 {
@@ -156,18 +151,15 @@ TEST(CoalNarrowphaseStatsUnit, CoalCountsItsTraversal)  // NOLINT
 
 TEST(CoalNarrowphaseStatsUnit, OneTriangleCountsOneLeafInEveryArm)  // NOLINT
 {
-  // collide: the single leaf goes straight to the triangle test. leaf_box: its box first. distance: the root box
-  // first (the bound), then the triangle.
+  // Collide tests the lone triangle directly. Distance tests the root box first.
   struct Expected
   {
-    CoalQueryOptions options;
+    ClosestQuery query;
     std::uint64_t box_tests;
   };
-  for (const Expected& e : { Expected{ arm(ClosestQuery::COLLIDE, CollisionTraversal::AS_BUILT), 0U },
-                             Expected{ arm(ClosestQuery::COLLIDE, CollisionTraversal::LEAF_BOX), 1U },
-                             Expected{ arm(ClosestQuery::DISTANCE, CollisionTraversal::AS_BUILT), 1U } })
+  for (const Expected& e : { Expected{ ClosestQuery::COLLIDE, 0U }, Expected{ ClosestQuery::DISTANCE, 1U } })
   {
-    CoalDiscreteBVHManager manager("m", e.options);
+    CoalDiscreteBVHManager manager("m", CoalQueryOptions::build(e.query));
     addTriangleScene(manager, makeOneTriangleMesh());
     const NarrowphaseStats stats = countOne(manager, ContactTestType::CLOSEST);
     EXPECT_EQ(stats.leaf_tests, 1U);
@@ -178,26 +170,21 @@ TEST(CoalNarrowphaseStatsUnit, OneTriangleCountsOneLeafInEveryArm)  // NOLINT
 
 TEST(CoalNarrowphaseStatsUnit, TwoTrianglesSeparateTheArms)  // NOLINT
 {
-  // The probe is 10 mm above the first triangle and ~0.9 m from the second. collide tests the root (an inner
-  // node) and both leaves; leaf_box also tests each leaf's box and prunes the far one; distance tests the root
-  // (the bound), both children's boxes, and only the near leaf.
+  // The probe is 10 mm above the first triangle and ~0.9 m from the second. Collide tests the root and
+  // both leaves. Distance tests the root, both child boxes, and only the near leaf.
   struct Expected
   {
-    CoalQueryOptions options;
+    ClosestQuery query;
     std::uint64_t leaf_tests;
     std::uint64_t box_tests;
   };
-  for (const Expected& e : { Expected{ arm(ClosestQuery::COLLIDE, CollisionTraversal::AS_BUILT), 2U, 1U },
-                             Expected{ arm(ClosestQuery::COLLIDE, CollisionTraversal::LEAF_BOX), 1U, 3U },
-                             Expected{ arm(ClosestQuery::DISTANCE, CollisionTraversal::AS_BUILT), 1U, 3U } })
+  for (const Expected& e : { Expected{ ClosestQuery::COLLIDE, 2U, 1U }, Expected{ ClosestQuery::DISTANCE, 1U, 3U } })
   {
-    CoalDiscreteBVHManager manager("m", e.options);
+    CoalDiscreteBVHManager manager("m", CoalQueryOptions::build(e.query));
     addTriangleScene(manager, makeTwoTriangleMesh());
     const NarrowphaseStats stats = countOne(manager, ContactTestType::CLOSEST);
-    EXPECT_EQ(stats.leaf_tests, e.leaf_tests)
-        << toName(e.options.closestQuery()) << "/" << toName(e.options.collisionTraversal());
-    EXPECT_EQ(stats.box_tests, e.box_tests)
-        << toName(e.options.closestQuery()) << "/" << toName(e.options.collisionTraversal());
+    EXPECT_EQ(stats.leaf_tests, e.leaf_tests) << toName(e.query);
+    EXPECT_EQ(stats.box_tests, e.box_tests) << toName(e.query);
     EXPECT_EQ(stats.primitive_tests, 0U);
   }
 }

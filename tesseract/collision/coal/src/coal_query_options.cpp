@@ -1,6 +1,6 @@
 /**
  * @file coal_query_options.cpp
- * @brief How the Coal contact managers query a pair: the CLOSEST query and the collision traversal
+ * @brief How Coal contact managers answer CLOSEST queries
  *
  * @par License
  * Software License Agreement (Apache License)
@@ -33,54 +33,22 @@ std::string_view toName(ClosestQuery value)
   throw CoalQueryOptionsError("closest_query: enumerator out of range");
 }
 
-std::string_view toName(CollisionTraversal value)
+CoalQueryOptions CoalQueryOptions::build(ClosestQuery closest_query)
 {
-  switch (value)
-  {
-    case CollisionTraversal::AS_BUILT:
-      return "as_built";
-    case CollisionTraversal::LEAF_BOX:
-      return "leaf_box";
-  }
-  throw CoalQueryOptionsError("collision_traversal: enumerator out of range");
-}
-
-CoalQueryOptions CoalQueryOptions::build(ClosestQuery closest_query, CollisionTraversal collision_traversal)
-{
-  if (closest_query == ClosestQuery::DISTANCE && collision_traversal == CollisionTraversal::LEAF_BOX)
-  {
-    throw CoalQueryOptionsError(std::string(kClosestQueryKey) + ": '" + std::string(toName(closest_query)) +
-                                "' cannot be combined with " + std::string(kCollisionTraversalKey) + ": '" +
-                                std::string(toName(collision_traversal)) +
-                                "'; the leaf-box traversal is an ablation of the collide query only");
-  }
+  static_cast<void>(toName(closest_query));  // Reject out-of-range enumerators before installing the query.
   CoalQueryOptions options;
   options.closest_query_ = closest_query;
-  options.collision_traversal_ = collision_traversal;
   return options;
 }
 
-CoalQueryOptions CoalQueryOptions::fromNames(const std::string& closest_query, const std::string& collision_traversal)
+CoalQueryOptions CoalQueryOptions::fromName(const std::string& closest_query)
 {
-  ClosestQuery parsed_closest_query{ ClosestQuery::COLLIDE };
   if (closest_query == toName(ClosestQuery::COLLIDE))
-    parsed_closest_query = ClosestQuery::COLLIDE;
-  else if (closest_query == toName(ClosestQuery::DISTANCE))
-    parsed_closest_query = ClosestQuery::DISTANCE;
-  else
-    throw CoalQueryOptionsError(std::string(kClosestQueryKey) + ": unknown value '" + closest_query +
-                                "' (expected 'collide' or 'distance')");
-
-  CollisionTraversal parsed_traversal{ CollisionTraversal::AS_BUILT };
-  if (collision_traversal == toName(CollisionTraversal::AS_BUILT))
-    parsed_traversal = CollisionTraversal::AS_BUILT;
-  else if (collision_traversal == toName(CollisionTraversal::LEAF_BOX))
-    parsed_traversal = CollisionTraversal::LEAF_BOX;
-  else
-    throw CoalQueryOptionsError(std::string(kCollisionTraversalKey) + ": unknown value '" + collision_traversal +
-                                "' (expected 'as_built' or 'leaf_box')");
-
-  return build(parsed_closest_query, parsed_traversal);
+    return build(ClosestQuery::COLLIDE);
+  if (closest_query == toName(ClosestQuery::DISTANCE))
+    return build(ClosestQuery::DISTANCE);
+  throw CoalQueryOptionsError(std::string(kClosestQueryKey) + ": unknown value '" + closest_query +
+                              "' (expected 'collide' or 'distance')");
 }
 
 }  // namespace tesseract::collision::tesseract_collision_coal

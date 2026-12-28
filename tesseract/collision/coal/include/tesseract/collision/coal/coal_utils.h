@@ -628,11 +628,8 @@ bool needsCollisionCheck(const CollisionObjectWrapperBase* cd1,
                          const tesseract::common::LinkIdPair& pair,
                          const std::shared_ptr<const tesseract::common::ContactAllowedValidator>& validator);
 
-/**
- * @brief The collision request a pair is cached with: the plugin's GJK settings, a bounding-volume initial
- * guess, and, for the LEAF_BOX traversal, the leaf box test with break_distance at the contact threshold.
- */
-coal::CollisionRequest makePairCollisionRequest(const CoalQueryOptions& query_options);
+/** @brief Each pair uses the plugin GJK settings and a bounding-volume initial guess. */
+coal::CollisionRequest makePairCollisionRequest();
 
 /**
  * @brief The distance request that answers CLOSEST on a mesh-shape pair under ClosestQuery::DISTANCE.
