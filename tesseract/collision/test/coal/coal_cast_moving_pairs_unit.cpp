@@ -864,6 +864,46 @@ TEST(CoalCastMovingPairsUnit, FaceWitnessCanBeReconstructedFromBothPoses)  // NO
   }
 }
 
+TEST(CoalCastMovingPairsUnit, QuarterTurnOfSquareFacePreservesTranslationTime)  // NOLINT
+{
+  // Endpoint hulls are identical to the ones for a translation. The
+  // sphere is below the face, two thirds along a 1.5 m sweep.
+  constexpr double height = 2 * BOX;
+  constexpr double radius = BOX / 2;
+  constexpr double travel = 1.5;
+  constexpr double first = -1.0;
+  constexpr double last = first + travel;
+  constexpr double time = -first / travel;
+  // Witness accuracy is a length. Convert it to a fraction of this sweep.
+  constexpr double point_error = 10 * coal::GJK_DEFAULT_TOLERANCE;
+  for (const double offset : { 0.0, GAP })
+  {
+    CoalCastBVHManager manager;
+    addShape(manager, "obstacle", std::make_shared<tesseract::geometry::Sphere>(radius));
+    addBox(manager, "moving");
+    manager.setActiveCollisionObjects({ LinkId("moving") });
+    manager.setDefaultCollisionMargin(height);
+    manager.setCollisionObjectsTransform("obstacle", at(0.0, offset));
+    const auto a = at(first, 0.0, height);
+    const auto b = at(last, 0.0, height) * turnAbout(Eigen::Vector3d::Zero(), std::acos(0.0));
+    for (const bool reverse : { false, true })
+    {
+      SCOPED_TRACE(::testing::Message() << offset << " reversed " << reverse);
+      const auto& start = reverse ? b : a;
+      const auto& end = reverse ? a : b;
+      manager.setCollisionObjectsTransform("moving", start, end);
+      const auto contact = onlyContact(manager);
+      const auto i = slotOf(contact, "moving");
+      EXPECT_NEAR(contact.cc_time[i], reverse ? 1 - time : time, point_error / travel);
+      ASSERT_TRUE(contact.cc_supports[i]);
+      const auto& supports = *contact.cc_supports[i];
+      const Eigen::Vector3d face(0, offset, -BOX / 2);
+      EXPECT_LT((start.linear() * supports.start_local - face).norm(), point_error);
+      EXPECT_LT((end.linear() * supports.end_local - face).norm(), point_error);
+    }
+  }
+}
+
 TEST(CoalCastMovingPairsUnit, SmallRotationKeepsDistinctSupportEdges)  // NOLINT
 {
   constexpr double half = BOX / 2;

@@ -792,9 +792,12 @@ static SweepWitness locateOnSweep(const CastHullShape& hull,
   const double support_tie = COAL_EPSILON * travel.stableNorm();
   const auto& cast = hull.getCastTransform();
   const bool translation = cast.getRotation().isIdentity(0);
+  // A symmetry of the box gives the same endpoint hull as translation.
+  // The endpoint supports still live in different coordinate frames.
+  const bool same_shape = translation || detail::preservesBox(*underlying, cast.getRotation());
   // A sphere sweeps a capsule even when its frame turns. Its witness
   // projects onto the centre line independently of EPA normal error.
-  if (underlying->getNodeType() == coal::GEOM_SPHERE || (translation && std::abs(gain) <= support_tie))
+  if (underlying->getNodeType() == coal::GEOM_SPHERE || (same_shape && std::abs(gain) <= support_tie))
   {
     const Eigen::Vector3d p = applyInverse(shape_tf0, witness);
     if (const auto t = detail::translationTime(*underlying, p, cast.getTranslation()))
@@ -803,8 +806,11 @@ static SweepWitness locateOnSweep(const CastHullShape& hull,
       w.cc_type = *t == 0 ? ContinuousCollisionType::CCType_Time0 :
                   *t == 1 ? ContinuousCollisionType::CCType_Time1 :
                             ContinuousCollisionType::CCType_Between;
-      if (translation)
-        w.pt_local0 = w.pt_local1 = p - *t * cast.getTranslation();
+      if (same_shape)
+      {
+        w.pt_local0 = p - *t * cast.getTranslation();
+        w.pt_local1 = cast.getRotation().transpose() * w.pt_local0;
+      }
       return w;
     }
   }

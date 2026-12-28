@@ -3,10 +3,29 @@
 #include <coal/shape/geometric_shapes.h>
 #include <algorithm>
 #include <cmath>
+#include <limits>
 #include <optional>
 
 namespace tesseract::collision::tesseract_collision_coal::detail
 {
+// A rotation preserves a box exactly when it permutes equal-length
+// axes and may reverse their signs. Only the rotation matrix incurs
+// roundoff. Distinct half lengths must remain distinct.
+inline bool preservesBox(const coal::ShapeBase& shape, const Eigen::Matrix3d& rotation)
+{
+  if (shape.getNodeType() != coal::GEOM_BOX)
+    return false;
+
+  // Two composed 3D rotations and the sine/cosine evaluation.
+  constexpr double rotation_roundoff = 8 * std::numeric_limits<double>::epsilon();
+  const Eigen::Matrix3d axes = rotation.cwiseAbs();
+  const Eigen::Matrix3d permutation = axes.array().round();
+  if ((axes - permutation).cwiseAbs().maxCoeff() > rotation_roundoff)
+    return false;
+  const auto& half = static_cast<const coal::Box&>(shape).halfSide;
+  return permutation * half == half;
+}
+
 // With translation d, a fixed shape-frame point p - t d can generate p
 // exactly when it lies in the primitive. All coordinates here are in metres
 // in the initial shape frame. The interval midpoint reverses with the cast.
