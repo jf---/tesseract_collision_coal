@@ -1280,6 +1280,36 @@ TEST(CoalCastMovingPairsUnit, RotatingEdgeRetainsItsWitnessLeverArm)  // NOLINT
     }
 }
 
+TEST(CoalCastMovingPairsUnit, NearSupportVertexDoesNotPinMidSweep)  // NOLINT
+{
+  for (const int exponent : { -20, -19 })
+  {
+    // At both depths the only point at x=0 is the origin. Other vertices
+    // are close to its support plane but cannot move the contact to t=0.
+    const double depth = std::ldexp(1.0, exponent);
+    CoalCastBVHManager manager;
+    addShape(manager, "arm", tetra({ { 0, 0, 0 }, { -depth, 1, 0 }, { -1, 0, 0 }, { -depth, -1, 3 } }));
+    addShape(manager, "probe", tetra({ { 0.125, 1, 0 }, { 1, 1, 0 }, { 1, 2, 0 }, { 1, 1, 1 } }));
+    manager.setActiveCollisionObjects({ LinkId("arm") });
+    manager.setDefaultCollisionMargin(0.25);
+    for (const bool penetration : { false, true })
+      for (const bool reverse : { false, true })
+      {
+        manager.setCollisionObjectsTransform("arm", at(0, reverse ? 2 : 0), at(0, reverse ? 0 : 2));
+        ContactRequest request(ContactTestType::ALL);
+        request.calculate_penetration = penetration;
+        const auto contact = onlyContact(manager, request);
+        const auto arm = slotOf(contact, "arm");
+        EXPECT_NEAR(contact.distance, 0.125, coal::GJK_DEFAULT_TOLERANCE);
+        EXPECT_EQ(contact.cc_type[arm], ContinuousCollisionType::CCType_Between);
+        EXPECT_NEAR(contact.cc_time[arm], 0.5, coal::GJK_DEFAULT_TOLERANCE);
+        ASSERT_TRUE(contact.cc_supports[arm]);
+        EXPECT_LT(contact.cc_supports[arm]->start_local.norm(), coal::GJK_DEFAULT_TOLERANCE);
+        EXPECT_LT(contact.cc_supports[arm]->end_local.norm(), coal::GJK_DEFAULT_TOLERANCE);
+      }
+  }
+}
+
 int main(int argc, char** argv)
 {
   testing::InitGoogleTest(&argc, argv);

@@ -464,6 +464,17 @@ constexpr double COAL_EPSILON = 1e-6;
 
 namespace
 {
+// The search band can span a nearby, recessed vertex. Only points
+// indistinguishable from the maximum under projection can carry an exact
+// witness. Bound the two transformed unit normals and three-term dot
+// products by rounding at the vertex scale (metres).
+inline bool onSupportPlane(const coal::Vec3s& point, const coal::Vec3s& normal, double maximum)
+{
+  constexpr double projection_roundoff = 16 * std::numeric_limits<double>::epsilon();
+  const double scale = std::max(std::abs(maximum), point.cwiseAbs().maxCoeff());
+  return maximum - point.dot(normal) <= projection_roundoff * scale;
+}
+
 template <typename ConvexT>
 void getAverageSupportFromConvex(const ConvexT* convex,
                                  const coal::Vec3s& localNormal,
@@ -485,7 +496,8 @@ void getAverageSupportFromConvex(const ConvexT* convex,
     outpt.setZero();
     double count = 0;
     for (const auto& pt : *convex->points)
-      if (pt.dot(localNormal) >= outsupport - COAL_EPSILON)
+      if (face != nullptr ? onSupportPlane(pt, localNormal, outsupport) :
+                            pt.dot(localNormal) >= outsupport - COAL_EPSILON)
       {
         if (face != nullptr)
           face->push_back(pt);
@@ -534,11 +546,15 @@ void getAverageSupportFromConvex(const ConvexT* convex,
       support_data.visited[ip] = 1;
       if (pts[ip].dot(localNormal) >= maxSupport - COAL_EPSILON)
       {
+        traversal_stack.push_back(ip);
         if (face != nullptr)
+        {
+          if (!onSupportPlane(pts[ip], localNormal, maxSupport))
+            continue;
           face->push_back(pts[ip]);
+        }
         ptSum += pts[ip];
         ptCount += 1.0;
-        traversal_stack.push_back(ip);
       }
     }
   }
@@ -564,7 +580,8 @@ void getAverageSupportFromConvex(const ConvexT* convex,
  * Box, capsule, cone and cylinder resolve their axis-aligned ties by zeroing
  * the components of the unit @p localNormal within COAL_EPSILON.
  *
- * @param face Optional collector for the tied vertices of a convex mesh.
+ * @param face Collect a cast's tied vertices, restricting its mean to the support plane
+ *             within projection roundoff. Without a collector the usual search band applies.
  * @param hint In/out warm-start vertex index. On input, the starting vertex
  *             for hill-climb (typically the result of a previous call with a
  *             similar direction). On output, the extreme vertex index.
