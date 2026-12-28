@@ -634,6 +634,14 @@ bool needsCollisionCheck(const CollisionObjectWrapperBase* cd1,
          !isContactAllowed(pair, validator);
 }
 
+static Eigen::Isometry3d toIsometry(const coal::Transform3s& tf)
+{
+  Eigen::Isometry3d out{ Eigen::Isometry3d::Identity() };
+  out.linear() = tf.getRotation();
+  out.translation() = Eigen::Vector3d(tf.getTranslation());
+  return out;
+}
+
 /// Where along a sweep a contact lies, with the swept shape's resting points at either end of it.
 struct SweepWitness
 {
@@ -714,7 +722,7 @@ static SweepWitness locateOnSweep(const CastHullShape& hull,
     return w;
   }
 
-  thread_local detail::SupportFaces faces;
+  thread_local cast_support::SupportFaces faces;
   for (auto& face : faces)
     face.clear();
 
@@ -823,8 +831,13 @@ static SweepWitness locateOnSweep(const CastHullShape& hull,
 
     if (faces[0].size() > 1 || faces[1].size() > 1)
     {
-      detail::resolveFaceWitness(
-          faces, cast, normal_local0, applyInverse(shape_tf0, witness), w.pt_local0, w.pt_local1, w.cc_time);
+      cast_support::resolveFaceWitness(faces,
+                                       toIsometry(cast),
+                                       normal_local0,
+                                       applyInverse(shape_tf0, witness),
+                                       w.pt_local0,
+                                       w.pt_local1,
+                                       w.cc_time);
       if (w.cc_time == 0)
         w.cc_type = ContinuousCollisionType::CCType_Time0;
       else if (w.cc_time == 1)
@@ -880,14 +893,6 @@ static Eigen::Vector3d sweepWitnessInLinkFrame(const SweepWitness& w,
       return applyInverse(link_tf0, shape_tf0 * Eigen::Vector3d(avg_pt_local));
     }
   }
-}
-
-static Eigen::Isometry3d toIsometry(const coal::Transform3s& tf)
-{
-  Eigen::Isometry3d out{ Eigen::Isometry3d::Identity() };
-  out.linear() = tf.getRotation();
-  out.translation() = Eigen::Vector3d(tf.getTranslation());
-  return out;
 }
 
 /// Sweep @p hull, whose shape sits at @p shape_tf, through the world-frame @p motion, or clear its sweep
