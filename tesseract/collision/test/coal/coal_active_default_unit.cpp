@@ -98,7 +98,38 @@ void runActiveListBeforeAdd(Manager& checker, bool batch)
   checker.setActiveCollisionObjects({ "other_link" });
   EXPECT_TRUE(contacts(checker).empty());
 }
+
+template <typename Manager>
+void checkRemovalOfLastActiveLink()
+{
+  for (const bool batch : { false, true })
+  {
+    SCOPED_TRACE(batch ? "batch" : "one at a time");
+    Manager checker;
+    runActiveListBeforeAdd(checker, batch);
+    const auto active = boxSpec("other_link");
+    ASSERT_TRUE(checker.addCollisionObject(active.id, active.mask_id, active.shapes, active.shape_poses));
+    checker.setCollisionObjectsTransform(active.id, translation(EDGE + EDGE));
+    EXPECT_TRUE(contacts(checker).empty());
+
+    // Once the last named link is gone, the survivors must be checked against each other again.
+    ASSERT_TRUE(batch ? checker.removeCollisionObjects({ active.id }) : checker.removeCollisionObject(active.id));
+    EXPECT_TRUE(checker.getActiveCollisionObjects().empty());
+    expectOverlap(contacts(checker));
+    expectOverlap(contacts(*checker.clone()));
+  }
+}
 }  // namespace
+
+TEST(CoalActiveDefaultUnit, DiscreteRemovalOfLastActiveLink)  // NOLINT
+{
+  checkRemovalOfLastActiveLink<CoalDiscreteBVHManager>();
+}
+
+TEST(CoalActiveDefaultUnit, CastRemovalOfLastActiveLink)  // NOLINT
+{
+  checkRemovalOfLastActiveLink<CoalCastBVHManager>();
+}
 
 TEST(CoalActiveDefaultUnit, DiscreteNoActiveList)  // NOLINT
 {

@@ -96,10 +96,10 @@ bool CoalDiscreteBVHManager::addCollisionObject(const tesseract::common::LinkId&
                                                 const tesseract::common::VectorIsometry3d& shape_poses,
                                                 bool enabled)
 {
-  if (link2cow_.find(id) != link2cow_.end())
-    removeCollisionObject(id);
-
-  const COW::Ptr new_cow = createCoalCollisionObject(id, mask_id, shapes, shape_poses, enabled);
+  // The caller can borrow id from the ordered list and the shapes and poses from the old wrapper.
+  const auto displaced = unregisterLink(id);
+  const auto& link = displaced.empty() ? id : displaced.key();
+  const COW::Ptr new_cow = createCoalCollisionObject(link, mask_id, shapes, shape_poses, enabled);
   if (new_cow != nullptr)
   {
     initializeCollisionObjectFilter(active_, *new_cow);
@@ -125,7 +125,7 @@ bool CoalDiscreteBVHManager::addCollisionObjects(const std::vector<CollisionObje
   for (const auto& obj : objects)
     displaced.push_back(obj.id);
 
-  removeCollisionObjects(displaced);
+  unregisterLinks(displaced, /*forget_active=*/false);
 
   for (const auto& cow : cows)
     initializeCollisionObjectFilter(active_, *cow);
@@ -157,6 +157,17 @@ bool CoalDiscreteBVHManager::hasCollisionObject(const tesseract::common::LinkId&
 
 bool CoalDiscreteBVHManager::removeCollisionObject(const tesseract::common::LinkId& id)
 {
+  const auto removed = unregisterLink(id);
+  if (removed.empty())
+    return false;
+  // Removing the final named link makes every remaining link active.
+  if (active_.erase(removed.key()) != 0 && active_.empty())
+    setActiveCollisionObjects({});
+  return true;
+}
+
+Link2COW::node_type CoalDiscreteBVHManager::unregisterLink(const tesseract::common::LinkId& id)
+{
   auto it = link2cow_.find(id);
   if (it != link2cow_.end())
   {
@@ -166,18 +177,20 @@ bool CoalDiscreteBVHManager::removeCollisionObject(const tesseract::common::Link
     const std::vector<CollisionObjectPtr>& objects = it->second->getCollisionObjects();
     coal_co_count_ -= objects.size();
     removeObjects(collision_cache, objects, isStatic(*it->second) ? *static_manager_ : *dynamic_manager_);
-    link2cow_.erase(it);
-
-    active_.erase(id);
-
-    return true;
+    return link2cow_.extract(it);
   }
 
-  return false;
+  return {};
 }
 
 bool CoalDiscreteBVHManager::removeCollisionObjects(const std::vector<tesseract::common::LinkId>& ids)
 {
+  return unregisterLinks(ids, /*forget_active=*/true);
+}
+
+bool CoalDiscreteBVHManager::unregisterLinks(const std::vector<tesseract::common::LinkId>& ids, bool forget_active)
+{
+  const bool had_active_list = !active_.empty();
   std::vector<CollisionObjectPtr> static_objs;
   std::vector<CollisionObjectPtr> dynamic_objs;
   std::vector<CollisionObjectPtr> all_objs;
@@ -205,7 +218,8 @@ bool CoalDiscreteBVHManager::removeCollisionObjects(const std::vector<tesseract:
 
     removed.insert(id);
     link2cow_.erase(it);
-    active_.erase(id);
+    if (forget_active)
+      active_.erase(id);
   }
 
   if (removed.empty())
@@ -225,6 +239,10 @@ bool CoalDiscreteBVHManager::removeCollisionObjects(const std::vector<tesseract:
 
   // A cache pass is linear in the whole cache, so the batch takes one instead of one per link.
   invalidateCacheFor(collision_cache, all_objs);
+
+  // Change trees only after all removed objects have been unregistered.
+  if (forget_active && had_active_list && active_.empty())
+    setActiveCollisionObjects({});
 
   return success;
 }
