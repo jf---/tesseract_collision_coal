@@ -1271,18 +1271,32 @@ coal::DistanceRequest makeClosestDistanceRequest(const coal::CollisionRequest& c
   return request;
 }
 
+// A miss still costs a primitive test. Only Coal's negative-infinity sentinel
+// disables the pair before the shapes are tested, including each part of a sweep.
+static void countPrimitiveIfEnabled(const CollisionCacheEntry& entry)
+{
+  if (!entry.multi_leaf && entry.request.security_margin != -std::numeric_limits<coal::Scalar>::infinity())
+    tesseract::collision::countPrimitiveTest();
+}
+
 /**
  * @brief Adds one functor call's narrowphase work to the collision core's per-thread totals (R23).
  * @details Coal counts its own leaf and box tests in its traversal; the delta across the call is added to the core
  * totals. A pair with no traversal (two shapes, CastHullShape included) is one primitive test.
  */
-static void addCallNarrowphaseStats(const coal::TraversalStats& before, bool multi_leaf)
+static void addCallNarrowphaseStats(const coal::TraversalStats& before, const CollisionCacheEntry& entry)
 {
   const coal::TraversalStats& after = coal::traversalStats();
   tesseract::collision::addNarrowphaseStats(
       { after.leaf_tests - before.leaf_tests, 0, after.bv_tests - before.bv_tests });
-  if (!multi_leaf)
-    tesseract::collision::countPrimitiveTest();
+  countPrimitiveIfEnabled(entry);
+}
+
+// A validator may refuse the single nearest triangle. A negative margin cannot
+// bound a distance traversal because bounding-volume distances stop at zero.
+static bool isAnsweredByDistance(const ContactRequest& req, double security_margin)
+{
+  return req.type == ContactTestType::CLOSEST && req.is_valid == nullptr && security_margin >= 0.0;
 }
 
 /// True for a pair of one mesh (a BVH) and one shape, the pairs whose CLOSEST the distance query answers
@@ -1451,7 +1465,7 @@ static PairSweepPart collidePairSweepParts(CollisionCacheEntry& entry,
                   part_result);
     // One query of the pair is one primitive test; each part after the first is another.
     if (k > 0)
-      tesseract::collision::countPrimitiveTest();
+      countPrimitiveIfEnabled(entry);
 
     if (part_result.isCollision() &&
         (!found || part_result.getContact(0).penetration_depth < result.getContact(0).penetration_depth))
@@ -1719,13 +1733,13 @@ bool CollisionCallback::collidePair(coal::CollisionObject* o1, coal::CollisionOb
   cached_request.security_margin = security_margin;
   cached_request.distance_upper_bound = security_margin + cached_request.gjk_tolerance;
 
-  if (entry.distance_functor.has_value() && cdata->req.type == ContactTestType::CLOSEST)
+  if (entry.distance_functor.has_value() && isAnsweredByDistance(cdata->req, security_margin))
   {
     const coal::DistanceRequest dist_request = makeClosestDistanceRequest(cached_request, security_margin);
     coal::DistanceResult dist_result;
     const coal::TraversalStats dist_before = coal::traversalStats();
     (*entry.distance_functor)(co1->getTransform(), co2->getTransform(), dist_request, dist_result);
-    addCallNarrowphaseStats(dist_before, entry.multi_leaf);
+    addCallNarrowphaseStats(dist_before, entry);
 
     // No triangle below the bound leaves b1 unset (the root box test, or a traversal that found none). The
     // reporting inequality is the as-built one: a contact at distance <= margin.
@@ -1815,7 +1829,7 @@ bool CollisionCallback::collidePair(coal::CollisionObject* o1, coal::CollisionOb
                      col_result);
   else
     entry.functor(co1->getTransform(), co2->getTransform(), cached_request, col_result);
-  addCallNarrowphaseStats(col_before, entry.multi_leaf);
+  addCallNarrowphaseStats(col_before, entry);
 
   // Warm-start: cache the GJK/EPA result for the next call on this pair.
   // The cached separating direction (NoCollision) or penetration vector (EPA)

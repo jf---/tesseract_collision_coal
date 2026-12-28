@@ -20,8 +20,12 @@
 #include <tesseract/common/macros.h>
 TESSERACT_COMMON_IGNORE_WARNINGS_PUSH
 #include <gtest/gtest.h>
+#include <cmath>
+#include <memory>
 #include <random>
+#include <stdexcept>
 #include <string>
+#include <vector>
 #include <coal/traversal_stats.h>
 TESSERACT_COMMON_IGNORE_WARNINGS_POP
 
@@ -29,6 +33,7 @@ TESSERACT_COMMON_IGNORE_WARNINGS_POP
 #include <tesseract/collision/coal/coal_discrete_managers.h>
 #include <tesseract/collision/coal/coal_query_options.h>
 #include <tesseract/collision/coal/coal_utils.h>
+#include <tesseract/collision/contact_result_validator.h>
 
 #include "coal_query_arm_fixture.hpp"
 
@@ -85,6 +90,28 @@ std::pair<Eigen::Vector3d, Eigen::Vector3d> faceFrame(const tesseract::geometry:
   const Eigen::Vector3d& c = v[static_cast<std::size_t>(faces[(4 * f) + 3])];
   return { (a + b + c) / 3.0, (b - a).cross(c - a).normalized() };
 }
+
+/// A broad equatorial triangle, independent of the order of the mesh's faces.
+int equatorFace(const tesseract::geometry::Mesh& mesh)
+{
+  int best = 0;
+  for (int face = 1; face < static_cast<int>(mesh.getFaceCount()); ++face)
+    if (std::abs(faceFrame(mesh, face).second.z()) < std::abs(faceFrame(mesh, best).second.z()))
+      best = face;
+  return best;
+}
+
+int triangleOf(const ContactResult& contact) { return contact.subshape_id[meshSide(contact)]; }
+
+class AllButOneTriangle : public ContactResultValidator
+{
+public:
+  explicit AllButOneTriangle(int refused) : refused_(refused) {}
+  bool operator()(const ContactResult& contact) const override { return triangleOf(contact) != refused_; }
+
+private:
+  int refused_;
+};
 }  // namespace
 
 TEST(CoalClosestDistanceUnit, DistanceRequestCopiesCollisionSolverSettings)  // NOLINT
@@ -224,6 +251,56 @@ TEST(CoalClosestDistanceUnit, OtherTestTypesAndPrimitivePairsStayOnCollide)  // 
   EXPECT_EQ(expected[0].distance, actual[0].distance);
   EXPECT_TRUE(expected[0].nearest_points[0] == actual[0].nearest_points[0]);
   EXPECT_TRUE(expected[0].normal == actual[0].normal);
+}
+
+TEST(CoalClosestDistanceUnit, AValidatorIsOfferedEveryTriangle)  // NOLINT
+{
+  // Refusing the nearest triangle must leave the nearest acceptable triangle.
+  const auto mesh = coal_query_arm_fixture::makeUvSphereMesh();
+  const auto probe = std::make_shared<tesseract::geometry::Sphere>(FACE_PROBE_RADIUS_M);
+  const int face = equatorFace(*mesh);
+  const auto [centroid, normal] = faceFrame(*mesh, face);
+  Eigen::Isometry3d pose = Eigen::Isometry3d::Identity();
+  pose.translation() = centroid + (FACE_PROBE_RADIUS_M + FACE_PROBE_GAP_M) * normal;
+  ContactRequest request(ContactTestType::CLOSEST);
+  request.is_valid = std::make_shared<AllButOneTriangle>(face);
+
+  std::vector<ContactResultVector> found;
+  for (const auto& options : { CoalQueryOptions{}, distanceArm() })
+  {
+    CoalDiscreteBVHManager manager("manager", options);
+    addArmLinks(manager, mesh, probe);
+    manager.setDefaultCollisionMargin(SWEEP_MARGIN_M);
+    manager.setCollisionObjectsTransform("probe_link", pose);
+    ContactResultMap results;
+    manager.contactTest(results, request);
+    results.flattenMoveResults(found.emplace_back());
+  }
+  ASSERT_EQ(found[0].size(), 1U);
+  ASSERT_EQ(found[1].size(), 1U);
+  EXPECT_GT(found[1][0].distance, FACE_PROBE_GAP_M);
+  EXPECT_EQ(found[1][0].distance, found[0][0].distance);
+  EXPECT_EQ(triangleOf(found[1][0]), triangleOf(found[0][0]));
+}
+
+TEST(CoalClosestDistanceUnit, ANegativeMarginIsRefusedNotReportedClear)  // NOLINT
+{
+  // A bounding-volume distance stops at zero, even when the probe penetrates the mesh.
+  const auto mesh = coal_query_arm_fixture::makeUvSphereMesh();
+  const auto probe = std::make_shared<tesseract::geometry::Sphere>(FACE_PROBE_RADIUS_M);
+  const auto [centroid, normal] = faceFrame(*mesh, equatorFace(*mesh));
+  Eigen::Isometry3d pose = Eigen::Isometry3d::Identity();
+  pose.translation() = centroid - FACE_PROBE_DEPTH_M * normal;
+  for (const auto& options : { CoalQueryOptions{}, distanceArm() })
+  {
+    CoalDiscreteBVHManager manager("manager", options);
+    addArmLinks(manager, mesh, probe);
+    manager.setDefaultCollisionMargin(-0.5 * FACE_PROBE_RADIUS_M);
+    manager.setCollisionObjectsTransform("probe_link", pose);
+    EXPECT_THROW(coal_query_arm_fixture::runContactTest(manager, ContactTestType::CLOSEST),
+                 std::invalid_argument)  // NOLINT
+        << ((options.closestQuery() == ClosestQuery::DISTANCE) ? "distance" : "collide");
+  }
 }
 
 TEST(CoalClosestDistanceUnit, DistanceArmReportsTheFaceTriangleOnBothManagers)  // NOLINT

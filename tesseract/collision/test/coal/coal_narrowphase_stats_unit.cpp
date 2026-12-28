@@ -21,6 +21,8 @@
 TESSERACT_COMMON_IGNORE_WARNINGS_PUSH
 #include <gtest/gtest.h>
 #include <array>
+#include <cmath>
+#include <limits>
 #include <string>
 #include <vector>
 #include <coal/traversal_stats.h>
@@ -250,6 +252,62 @@ TEST(CoalNarrowphaseStatsUnit, PrimitivePairsCountOnePrimitiveTestEach)  // NOLI
   EXPECT_EQ(stats.primitive_tests, 2U);
   EXPECT_EQ(stats.leaf_tests, 0U);
   EXPECT_EQ(stats.box_tests, 0U);
+}
+
+TEST(CoalNarrowphaseStatsUnit, DisabledPairDoesNotRunAPrimitiveTest)  // NOLINT
+{
+  CoalDiscreteBVHManager manager;
+  const auto sphere = std::make_shared<tesseract::geometry::Sphere>(0.5);
+  const auto identity = Eigen::Isometry3d::Identity();
+  ASSERT_TRUE(manager.addCollisionObject("fixed", 0, { sphere }, { identity }));
+  ASSERT_TRUE(manager.addCollisionObject("moving", 0, { sphere }, { identity }));
+  manager.setActiveCollisionObjects({ "moving" });
+  manager.setDefaultCollisionMargin(0);
+  Eigen::Isometry3d pose = identity;
+  pose.translation().x() = 0.75;
+  manager.setCollisionObjectsTransform("moving", pose);
+
+  ContactResultMap results;
+  resetNarrowphaseStats();
+  manager.setCollisionMarginPair("fixed", "moving", -std::numeric_limits<double>::infinity());
+  manager.contactTest(results, ContactRequest(ContactTestType::ALL));
+  EXPECT_TRUE(results.empty());
+  EXPECT_EQ(narrowphaseStats().primitive_tests, 0U);
+
+  // The overlap is 0.25 m. A finite negative margin still tests the same pair.
+  manager.setCollisionMarginPair("fixed", "moving", -0.125);
+  manager.contactTest(results, ContactRequest(ContactTestType::ALL));
+  EXPECT_EQ(results.count(), 1);
+  EXPECT_EQ(narrowphaseStats().primitive_tests, 1U);
+}
+
+TEST(CoalNarrowphaseStatsUnit, DisabledRelativeSweepCountsNoneOfItsParts)  // NOLINT
+{
+  CoalCastBVHManager manager("cast", false, true);
+  const auto sphere = std::make_shared<tesseract::geometry::Sphere>(0.5);
+  const auto identity = Eigen::Isometry3d::Identity();
+  ASSERT_TRUE(manager.addCollisionObject("a", 0, { sphere }, { identity }));
+  ASSERT_TRUE(manager.addCollisionObject("b", 0, { sphere }, { identity }));
+  manager.setActiveCollisionObjects({ "a", "b" });
+  manager.setDefaultCollisionMargin(0);
+  // A quarter turn splits this pair into multiple primitive queries.
+  Eigen::Isometry3d start = identity;
+  start.translation().x() = 0.75;
+  auto end = start;
+  end.rotate(Eigen::AngleAxisd(std::acos(0.0), Eigen::Vector3d::UnitZ()));
+  manager.setCollisionObjectsTransform("b", start, end);
+
+  ContactResultMap results;
+  resetNarrowphaseStats();
+  manager.setCollisionMarginPair("a", "b", -std::numeric_limits<double>::infinity());
+  manager.contactTest(results, ContactRequest(ContactTestType::ALL));
+  EXPECT_TRUE(results.empty());
+  EXPECT_EQ(narrowphaseStats().primitive_tests, 0U);
+  resetNarrowphaseStats();
+  manager.setCollisionMarginPair("a", "b", 0.0);
+  manager.contactTest(results, ContactRequest(ContactTestType::ALL));
+  EXPECT_EQ(results.count(), 1);
+  EXPECT_GT(narrowphaseStats().primitive_tests, 1U);
 }
 
 int main(int argc, char** argv)
