@@ -113,6 +113,25 @@ TEST(CoalCastRelativeTurnUnit, ClearTurnReadsItsClearanceWithinThePartBound)  //
     EXPECT_EQ(found[0].cc_type[i], ContinuousCollisionType::CCType_Between);
     EXPECT_GT(found[0].cc_time[i], 0.0);
     EXPECT_LT(found[0].cc_time[i], 1.0);
+    const auto& supports = found[0].cc_supports[i];
+    ASSERT_TRUE(supports.has_value());
+    EXPECT_LE(supports->start_time, found[0].cc_time[i]);
+    EXPECT_GE(supports->end_time, found[0].cc_time[i]);
+    EXPECT_LT(supports->end_time - supports->start_time, 1.0);
+    if (found[0].link_ids[i].name() == "arm")
+    {
+      // Coal getShapeSupport(Box) inflates negative half-extents for zero direction components.
+      // Bound the offset by one full side times that factor, including pose roundoff.
+      constexpr double negative_support_inflation = 1e-10;
+      constexpr double along = (STICK_OUTER - STICK_INNER) * negative_support_inflation;
+      constexpr double across = STICK_THICKNESS * negative_support_inflation;
+      EXPECT_NEAR(supports->start_local.x(), STICK_INNER, along);
+      EXPECT_NEAR(supports->end_local.x(), STICK_INNER, along);
+      EXPECT_NEAR(supports->start_local.y(), -0.5 * STICK_THICKNESS, across);
+      EXPECT_EQ(supports->end_local.y(), 0.5 * STICK_THICKNESS);
+    }
+    else
+      EXPECT_EQ(supports->start_local, supports->end_local);
   }
 }
 

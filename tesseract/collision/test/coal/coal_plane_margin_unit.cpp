@@ -210,6 +210,24 @@ TEST(CoalPlaneMarginUnit, OffsetSphereRotatesTowardThePlaneAtFixedLinkHeight)  /
   }
 }
 
+TEST(CoalPlaneMarginUnit, LevelTurnKeepsBothSupportsBeforeArcPadding)  // NOLINT
+{
+  CoalCastBVHManager checker("test", /*d_arc_compensation=*/true);
+  checker.setActiveCollisionObjects({ LinkId("sphere") });
+  addPlaneAndSphere(checker, RADIUS);
+  const auto start = at(0.0, RADIUS);
+  auto end = start;
+  end.linear() << 0, 0, 1, 0, 1, 0, -1, 0, 0;
+  checker.setCollisionObjectsTransform("sphere", start, end);
+  const auto found = contacts(checker);
+  ASSERT_EQ(found.size(), 1U);
+  const auto sphere = slotOf(found[0], "sphere");
+  EXPECT_FALSE(found[0].cc_supports[1U - sphere].has_value());
+  ASSERT_TRUE(found[0].cc_supports[sphere].has_value());
+  EXPECT_EQ(found[0].cc_supports[sphere]->start_local, Eigen::Vector3d(0, 0, -RADIUS));
+  EXPECT_EQ(found[0].cc_supports[sphere]->end_local, Eigen::Vector3d(RADIUS, 0, 0));
+}
+
 TEST(CoalPlaneMarginUnit, DiscretePlaneIsSeenUpToTheMargin)  // NOLINT
 {
   for (const double margin : { 0.05, 0.1 })
@@ -285,6 +303,7 @@ TEST(CoalPlaneMarginUnit, SphereSweptPastAStaticPlane)  // NOLINT
     EXPECT_EQ(contact.cc_type[sphere], sweep.type);
     EXPECT_EQ(contact.cc_time[sphere], sweep.cc_time);
     EXPECT_EQ(contact.cc_type[1U - sphere], ContinuousCollisionType::CCType_None);
+    EXPECT_FALSE(contact.cc_supports[sphere].has_value());
 
     // The sphere's lowest point at the pinned end, and the plane's point below it.
     const Eigen::Isometry3d& pinned = (sweep.type == ContinuousCollisionType::CCType_Time1) ? sweep.end : sweep.start;

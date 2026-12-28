@@ -775,6 +775,46 @@ TEST(CoalCastMovingPairsUnit, NormalTurnsWithLinksThatRotateTogether)  // NOLINT
   EXPECT_NEAR((contact.nearest_points[1] - contact.nearest_points[0]).dot(contact.normal), contact.distance, 1e-6);
 }
 
+TEST(CoalCastMovingPairsUnit, TurningBoxKeepsBothLinkLocalSupports)  // NOLINT
+{
+  // Both cubes sit above their link origins. A quarter turn of the shape in b
+  // leaves the cube unchanged but gives its supports different shape coordinates.
+  constexpr double h = 0.5 * BOX;
+  auto shape = at(0.0, 0.0, GAP);
+  shape.linear() << 0, -1, 0, 1, 0, 0, 0, 0, 1;
+  for (const bool relative : { false, true })
+  {
+    SCOPED_TRACE(relative);
+    CoalCastBVHManager checker("test", false, relative);
+    addBox(checker, "a", at(0.0, 0.0, GAP));
+    addBox(checker, "b", shape);
+    checker.setActiveCollisionObjects({ LinkId("a"), LinkId("b") });
+    checker.setDefaultCollisionMargin(GAP);
+    checker.setCollisionObjectsTransform("a", aStart());
+    checker.setCollisionObjectsTransform(
+        "b", bStart() * turnAbout(Eigen::Vector3d::Zero(), 0.2), bStart() * turnAbout(Eigen::Vector3d::Zero(), -0.2));
+    const auto contact = onlyContact(checker);
+    const auto b = slotOf(contact, "b");
+    const auto a = 1U - b;
+    ASSERT_TRUE(contact.cc_supports[b].has_value());
+    ASSERT_TRUE(contact.cc_supports[a].has_value());
+    EXPECT_EQ(contact.cc_supports[a]->start_local, Eigen::Vector3d(h, 0, GAP));
+    EXPECT_EQ(contact.cc_supports[a]->end_local, Eigen::Vector3d(h, 0, GAP));
+    EXPECT_EQ(contact.cc_supports[b]->start_local, Eigen::Vector3d(-h, h, GAP));
+    // Coal getShapeSupport(Box) inflates negative half-extents for zero direction components.
+    constexpr double negative_support_inflation = 1e-10;
+    const auto& end = contact.cc_supports[b]->end_local;
+    EXPECT_EQ(end.x(), -h);
+    EXPECT_NEAR(end.y(), -h, negative_support_inflation * BOX);
+    EXPECT_EQ(end.z(), GAP);
+
+    // The x velocity under a positive z turn is -y. The mean gives the opposite sign.
+    const auto rotation = contact.transform[b].linear();
+    EXPECT_GT((rotation * contact.cc_supports[b]->start_local).y(), 0.0);
+    EXPECT_LT((rotation * contact.nearest_points_local[b]).y(), 0.0);
+  }
+}
+
 TEST(CoalCastMovingPairsUnit, ContactAtTheEndOfTheSweepLiesOnTheEndPoses)  // NOLINT
 {
   CoalCastBVHManager checker;
@@ -791,6 +831,7 @@ TEST(CoalCastMovingPairsUnit, ContactAtTheEndOfTheSweepLiesOnTheEndPoses)  // NO
   {
     EXPECT_EQ(contact.cc_type[i], ContinuousCollisionType::CCType_Time1);
     EXPECT_NEAR(contact.cc_time[i], 1.0, 1e-9);
+    EXPECT_FALSE(contact.cc_supports[i].has_value());
   }
 
   // The world points lie on the faces that face each other, with the boxes at their end poses.

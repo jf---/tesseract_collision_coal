@@ -92,20 +92,36 @@ void checkLeaf(OctreeSubType kind)
     check((radius + probe_radius + gap) * corner.normalized(), false);
   }
 }
-}  // namespace
 
-TEST(CoalSphereOctreeUnit, LinkTranslationPreservesRotatedLeafOffset)  // NOLINT
+const Eigen::Vector3d far_center(24576.5, -0.5, 0.5);
+
+auto makeFarLeafOctree()
 {
-  const Eigen::Vector3d center(24576.5, -0.5, 0.5);
   auto tree = std::make_shared<octomap::OcTree>(1.0);
   for (double x : { 0.5, 1.5 })
     for (double y : { -1.5, -0.5 })
       for (double z : { 0.5, 1.5 })
         tree->updateNode(x, y, z, true);
   tree->updateNode(4.5, -0.5, 0.5, false);
-  tree->updateNode(center.x(), center.y(), center.z(), true);
+  tree->updateNode(far_center.x(), far_center.y(), far_center.z(), true);
   tree->prune();
-  auto voxel = std::make_shared<tesseract::geometry::Octree>(tree, OctreeSubType::SPHERE_OUTSIDE);
+  return std::make_shared<tesseract::geometry::Octree>(tree, OctreeSubType::SPHERE_OUTSIDE);
+}
+
+void expectFarLeafX(const CollisionObjectWrapperBase* cow, double x)
+{
+  ASSERT_NE(cow, nullptr);
+  ASSERT_EQ(cow->getCollisionObjects().size(), 2U);
+  const auto& leaf = cow->getCollisionObjects().back();
+  ASSERT_EQ(leaf->getSourceSubshapeIndex(), 1);
+  EXPECT_EQ(leaf->getTransform().getTranslation().x(), x);
+  EXPECT_EQ(leaf->getAABB().center().x(), x);
+}
+}  // namespace
+
+TEST(CoalSphereOctreeUnit, LinkTranslationPreservesRotatedLeafOffset)  // NOLINT
+{
+  const auto voxel = makeFarLeafOctree();
   for (double angle : { 0.0, 0x1p-40, 0x1p-39 })
   {
     const Eigen::Isometry3d local(Eigen::AngleAxisd(angle, Eigen::Vector3d::UnitZ()));
@@ -113,11 +129,45 @@ TEST(CoalSphereOctreeUnit, LinkTranslationPreservesRotatedLeafOffset)  // NOLINT
     ASSERT_EQ(cow.getCollisionObjects().size(), 2U);
     const auto& leaf = cow.getCollisionObjects().back();
     EXPECT_EQ(leaf->getSourceSubshapeIndex(), 1);
-    const double y = (local * center).y();
+    const double y = (local * far_center).y();
     EXPECT_EQ(leaf->getTransform().getTranslation().y(), y);
     cow.setCollisionObjectsTransform(Eigen::Isometry3d(Eigen::Translation3d(0, 0, 1)));
     EXPECT_EQ(leaf->getTransform().getTranslation().y(), y);
   }
+}
+
+TEST(CoalSphereOctreeUnit, ClonePreservesSmallLeafTranslation)  // NOLINT
+{
+  const auto voxel = makeFarLeafOctree();
+  auto check = [&](double angle, double dx) {
+    SCOPED_TRACE(testing::Message() << "angle=" << angle << " dx=" << dx);
+    const Eigen::Isometry3d local =
+        Eigen::Translation3d(-far_center.x(), 0, 0) * Eigen::AngleAxisd(angle, Eigen::Vector3d::UnitX());
+    const Eigen::Isometry3d pose(Eigen::Translation3d(dx, 0, 0));
+
+    CollisionObjectWrapper regular("voxel", 0, { voxel }, { local });
+    regular.setCollisionObjectsTransform(pose);
+    expectFarLeafX(&regular, dx);
+
+    CoalCastBVHManager manager;
+    ASSERT_TRUE(manager.addCollisionObject("voxel", 0, { voxel }, { local }));
+    manager.setActiveCollisionObjects({ "voxel" });
+    ASSERT_TRUE(manager.disableCollisionObject("voxel"));
+    manager.setCollisionObjectsTransform("voxel", pose, pose);
+    ASSERT_TRUE(manager.enableCollisionObject("voxel"));
+    expectFarLeafX(manager.getCastCollisionObject("voxel"), dx);
+
+    const auto clone = manager.clone();
+    const auto* cast_clone = dynamic_cast<const CoalCastBVHManager*>(clone.get());
+    ASSERT_NE(cast_clone, nullptr);
+    expectFarLeafX(cast_clone->getCastCollisionObject("voxel"), dx);
+  };
+
+  // Rotation about X leaves x unchanged. At 24576.5, d is a quarter of one ulp.
+  constexpr double d = 0x1p-40;
+  check(d, d);
+  check(0.0, d);
+  check(d, 0x1p-38);
 }
 
 TEST(CoalSphereOctreeUnit, DiscreteCorners)  // NOLINT

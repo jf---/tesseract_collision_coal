@@ -799,6 +799,20 @@ static SweepWitness locateOnSweep(const CastHullShape& hull,
   return w;
 }
 
+// Both supports are in the underlying shape's own coordinates. The cast
+// wrapper's per-object pose includes any expanded leaf offset.
+static CastSupportPoints castSupportsInLinkFrame(const coal::CollisionObject* object,
+                                                 const coal::Vec3s& start,
+                                                 const coal::Vec3s& end,
+                                                 double start_time = 0.0,
+                                                 double end_time = 1.0)
+{
+  const auto* link = static_cast<const CollisionObjectWrapperBase*>(object->getUserData());
+  const int index = static_cast<const CoalCollisionObjectWrapper*>(object)->getShapeIndex();
+  const auto& pose = link->getCollisionGeometriesTransforms()[static_cast<std::size_t>(index)];
+  return { pose * Eigen::Vector3d(start), pose * Eigen::Vector3d(end), start_time, end_time };
+}
+
 /**
  * @brief The contact point of a located witness, in the link's frame at the start of its sweep.
  *
@@ -1127,6 +1141,13 @@ static void populatePairSweepFields(ContactResult& contact,
                                                  use_flat);
   contact.nearest_points_local[pair.held_slot] =
       applyInverse(held_tf0, held_shape_tf0 * Eigen::Vector3d(held_pt_local));
+
+  // For a split sweep these are the winning part's supports, even when
+  // a contact at a part boundary was promoted to Between.
+  contact.cc_supports[pair.swept_slot] =
+      castSupportsInLinkFrame(pair.swept_object, swept_witness.pt_local0, swept_witness.pt_local1, part.t0, part.t1);
+  contact.cc_supports[pair.held_slot] =
+      castSupportsInLinkFrame(pair.held_object, held_pt_local, held_pt_local, part.t0, part.t1);
 }
 
 /**
@@ -1192,6 +1213,8 @@ void populateContinuousCollisionFields(ContactResult& contact,
     contact.cc_type[i] = w.cc_type;
     contact.nearest_points_local[i] =
         sweepWitnessInLinkFrame(w, cow->getCollisionObjectsTransform(), shape_tf0, contact.nearest_points[i]);
+    if (w.cc_type == ContinuousCollisionType::CCType_Between)
+      contact.cc_supports[i] = castSupportsInLinkFrame(objects[i], w.pt_local0, w.pt_local1);
   }
 }
 
@@ -1973,6 +1996,8 @@ bool CollisionCallback::collidePair(coal::CollisionObject* o1, coal::CollisionOb
         const auto& shape_tf = (slot == 0 ? o1 : o2)->getTransform();
         const coal::Vec3s local = (plane_witness->pt_local0 + plane_witness->pt_local1) / 2.0;
         contact.nearest_points_local[slot] = applyInverse(contact.transform[slot], shape_tf.transform(local));
+        contact.cc_supports[slot] =
+            castSupportsInLinkFrame(slot == 0 ? o1 : o2, plane_witness->pt_local0, plane_witness->pt_local1);
       }
     }
     else if (entry.is_cast)
@@ -2112,8 +2137,9 @@ void CollisionObjectWrapperBase::setCollisionObjectsTransform(const Eigen::Isome
     }
     else
     {
-      auto tf = pose * local;
-      co->setTransform(coal::Transform3s(tf.linear(), tf * co->getLocalOffset()));
+      // As in makeCastCollisionObject, cancel large local offsets before adding the link translation.
+      const Eigen::Vector3d center = local * co->getLocalOffset();
+      co->setTransform(coal::Transform3s(pose.linear() * local.linear(), pose * center));
     }
     co->updateAABB();  // This a tesseract function that updates the aabb to take into account contact distance
   }

@@ -255,6 +255,9 @@ TEST(CoalSignedDistanceFieldUnit, CastAgainstStaticField)  // NOLINT
   EXPECT_EQ(contacts[0].cc_type[probe], ContinuousCollisionType::CCType_Between);
   EXPECT_NEAR(contacts[0].cc_time[probe], 0.5, 0.05);
   EXPECT_EQ(contacts[0].cc_type[1 - probe], ContinuousCollisionType::CCType_None);
+  EXPECT_FALSE(contacts[0].cc_supports[1 - probe].has_value());
+  ASSERT_TRUE(contacts[0].cc_supports[probe].has_value());
+  EXPECT_EQ(contacts[0].cc_supports[probe]->start_local, contacts[0].cc_supports[probe]->end_local);
 
   // Head-on, the probe is deepest at the end of the motion.
   checker.setCollisionObjectsTransform("probe_link",
@@ -267,6 +270,7 @@ TEST(CoalSignedDistanceFieldUnit, CastAgainstStaticField)  // NOLINT
   ASSERT_EQ(contacts.size(), 1);
   EXPECT_NEAR(contacts[0].distance, -0.05, 0.02);
   EXPECT_EQ(contacts[0].cc_type[probe], ContinuousCollisionType::CCType_Time1);
+  EXPECT_FALSE(contacts[0].cc_supports[probe].has_value());
 
   // Moved clear of the field, the sweep finds nothing.
   checker.setCollisionObjectsTransform("probe_link",
