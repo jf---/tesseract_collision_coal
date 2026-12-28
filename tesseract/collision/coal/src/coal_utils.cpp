@@ -1610,7 +1610,15 @@ ImplicitSDFShape makeImplicitShape(const coal::CollisionObject* object)
   const auto* geometry = object->collisionGeometryPtr();
   if (dynamic_cast<const CastHullShape*>(geometry) == nullptr)
   {
-    ImplicitSDFShape shape = makeImplicitSDFShape(*getTesseractGeometry(object), pose);
+    const auto& source = *getTesseractGeometry(object);
+    // Expanded octree leaves keep the parent geometry, but each Coal sphere has its own radius and world pose.
+    if (source.getType() == tesseract::geometry::GeometryType::OCTREE && geometry->getNodeType() == coal::GEOM_SPHERE)
+    {
+      const auto& leaf = static_cast<const coal::Sphere&>(*geometry);
+      return makeImplicitSDFShape(tesseract::geometry::Sphere(leaf.radius), pose);
+    }
+
+    ImplicitSDFShape shape = makeImplicitSDFShape(source, pose);
     if (shape.isValid())
       return shape;
   }

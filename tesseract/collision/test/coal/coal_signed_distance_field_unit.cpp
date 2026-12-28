@@ -1,6 +1,7 @@
 #include <tesseract/common/macros.h>
 TESSERACT_COMMON_IGNORE_WARNINGS_PUSH
 #include <gtest/gtest.h>
+#include <octomap/OcTree.h>
 #include <atomic>
 #include <cmath>
 #include <memory>
@@ -83,6 +84,43 @@ void runProbeTest(const CollisionShapeConstPtr& probe, const CollisionShapeConst
 TEST(CoalSignedDistanceFieldUnit, Sphere)  // NOLINT
 {
   runProbeTest(std::make_shared<tesseract::geometry::Sphere>(0.1));
+}
+
+TEST(CoalSignedDistanceFieldUnit, OutsideSphereOctreeLeaf)  // NOLINT
+{
+  const auto probe = [](const CollisionShapeConstPtr& shape, const Eigen::Isometry3d& local) {
+    CoalDiscreteBVHManager checker;
+    EXPECT_TRUE(checker.addCollisionObject("sdf", 0, { makeSphereSDF() }, { Eigen::Isometry3d::Identity() }));
+    EXPECT_TRUE(checker.addCollisionObject("probe", 0, { shape }, { local }));
+    checker.setActiveCollisionObjects({ "probe" });
+    checker.setDefaultCollisionMargin(0.0);
+
+    // The sphere overlaps the field's domain at x = 1.8 but clears its zero surface.
+    checker.setCollisionObjectsTransform("probe", Eigen::Isometry3d(Eigen::Translation3d(1.8, 0, 0)));
+    ContactResultVector clear;
+    EXPECT_NO_THROW(clear = closest(checker));
+    EXPECT_TRUE(clear.empty());
+
+    checker.setCollisionObjectsTransform("probe", Eigen::Isometry3d(Eigen::Translation3d(1.25, 0, 0)));
+    return closest(checker);
+  };
+
+  const auto sphere = std::make_shared<tesseract::geometry::Sphere>(std::sqrt(3.0) / 2.0);
+  const auto reference = probe(sphere, Eigen::Isometry3d::Identity());
+  ASSERT_EQ(reference.size(), 1U);
+  ASSERT_LT(reference[0].distance, 0.0);
+
+  auto tree = std::make_shared<octomap::OcTree>(1.0);
+  tree->updateNode(0.5, 0.5, 0.5, true);
+  const auto voxel =
+      std::make_shared<tesseract::geometry::Octree>(tree, tesseract::geometry::OctreeSubType::SPHERE_OUTSIDE);
+  const auto contacts = probe(voxel, Eigen::Isometry3d(Eigen::Translation3d(-0.5, -0.5, -0.5)));
+  ASSERT_EQ(contacts.size(), 1U);
+  EXPECT_DOUBLE_EQ(contacts[0].distance, reference[0].distance);
+  const std::size_t leaf = (contacts[0].link_ids[0] == "probe") ? 0 : 1;
+  EXPECT_EQ(contacts[0].shape_id[leaf], 0);
+  EXPECT_EQ(contacts[0].subshape_id[leaf], 0);
+  EXPECT_EQ(contacts[0].subshape_id[1 - leaf], -1);
 }
 
 TEST(CoalSignedDistanceFieldUnit, Box)  // NOLINT
