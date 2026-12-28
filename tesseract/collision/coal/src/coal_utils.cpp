@@ -2106,7 +2106,7 @@ void CollisionObjectWrapperBase::setCollisionObjectsTransform(const Eigen::Isome
   for (auto& co : collision_objects_)
   {
     const auto& local = shape_poses_[static_cast<std::size_t>(co->getShapeIndex())];
-    if (local.linear().isIdentity())
+    if (local.linear() == Eigen::Matrix3d::Identity())
     {
       co->setTransform(coal::Transform3s(pose.linear(), pose * (local.translation() + co->getLocalOffset())));
     }

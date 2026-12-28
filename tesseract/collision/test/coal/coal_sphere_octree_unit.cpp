@@ -7,6 +7,7 @@ TESSERACT_COMMON_IGNORE_WARNINGS_POP
 
 #include <tesseract/collision/coal/coal_cast_managers.h>
 #include <tesseract/collision/coal/coal_discrete_managers.h>
+#include <tesseract/collision/coal/coal_utils.h>
 #include <tesseract/common/types.h>
 #include <tesseract/geometry/geometries.h>
 #include <memory>
@@ -92,6 +93,32 @@ void checkLeaf(OctreeSubType kind)
   }
 }
 }  // namespace
+
+TEST(CoalSphereOctreeUnit, LinkTranslationPreservesRotatedLeafOffset)  // NOLINT
+{
+  const Eigen::Vector3d center(24576.5, -0.5, 0.5);
+  auto tree = std::make_shared<octomap::OcTree>(1.0);
+  for (double x : { 0.5, 1.5 })
+    for (double y : { -1.5, -0.5 })
+      for (double z : { 0.5, 1.5 })
+        tree->updateNode(x, y, z, true);
+  tree->updateNode(4.5, -0.5, 0.5, false);
+  tree->updateNode(center.x(), center.y(), center.z(), true);
+  tree->prune();
+  auto voxel = std::make_shared<tesseract::geometry::Octree>(tree, OctreeSubType::SPHERE_OUTSIDE);
+  for (double angle : { 0.0, 0x1p-40, 0x1p-39 })
+  {
+    const Eigen::Isometry3d local(Eigen::AngleAxisd(angle, Eigen::Vector3d::UnitZ()));
+    CollisionObjectWrapper cow("voxel", 0, { voxel }, { local });
+    ASSERT_EQ(cow.getCollisionObjects().size(), 2U);
+    const auto& leaf = cow.getCollisionObjects().back();
+    EXPECT_EQ(leaf->getSourceSubshapeIndex(), 1);
+    const double y = (local * center).y();
+    EXPECT_EQ(leaf->getTransform().getTranslation().y(), y);
+    cow.setCollisionObjectsTransform(Eigen::Isometry3d(Eigen::Translation3d(0, 0, 1)));
+    EXPECT_EQ(leaf->getTransform().getTranslation().y(), y);
+  }
+}
 
 TEST(CoalSphereOctreeUnit, DiscreteCorners)  // NOLINT
 {
