@@ -4,6 +4,7 @@ TESSERACT_COMMON_IGNORE_WARNINGS_PUSH
 #include <Eigen/Geometry>
 #include <coal/shape/geometric_shapes.h>
 #include <yaml-cpp/yaml.h>
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <map>
@@ -876,16 +877,19 @@ TEST(CoalCastMovingPairsUnit, QuarterTurnOfSquareFacePreservesTranslationTime)  
   constexpr double time = -first / travel;
   // Witness accuracy is a length. Convert it to a fraction of this sweep.
   constexpr double point_error = 10 * coal::GJK_DEFAULT_TOLERANCE;
-  for (const double offset : { 0.0, GAP })
+  // Include edge witnesses. In reverse cos(pi/2) leaves an almost
+  // zero local displacement along the edge's outward normal.
+  constexpr double lateral = 0.5;
+  for (const double offset : { 0.0, GAP, lateral, -lateral })
   {
     CoalCastBVHManager manager;
     addShape(manager, "obstacle", std::make_shared<tesseract::geometry::Sphere>(radius));
     addBox(manager, "moving");
     manager.setActiveCollisionObjects({ LinkId("moving") });
-    manager.setDefaultCollisionMargin(height);
-    manager.setCollisionObjectsTransform("obstacle", at(0.0, offset));
-    const auto a = at(first, 0.0, height);
-    const auto b = at(last, 0.0, height) * turnAbout(Eigen::Vector3d::Zero(), std::acos(0.0));
+    manager.setDefaultCollisionMargin(height + radius);
+    manager.setCollisionObjectsTransform("obstacle", at(0.0));
+    const auto a = at(first, -offset, height);
+    const auto b = at(last, -offset, height) * turnAbout(Eigen::Vector3d::Zero(), std::acos(0.0));
     for (const bool reverse : { false, true })
     {
       SCOPED_TRACE(::testing::Message() << offset << " reversed " << reverse);
@@ -897,7 +901,7 @@ TEST(CoalCastMovingPairsUnit, QuarterTurnOfSquareFacePreservesTranslationTime)  
       EXPECT_NEAR(contact.cc_time[i], reverse ? 1 - time : time, point_error / travel);
       ASSERT_TRUE(contact.cc_supports[i]);
       const auto& supports = *contact.cc_supports[i];
-      const Eigen::Vector3d face(0, offset, -BOX / 2);
+      const Eigen::Vector3d face(0, std::clamp(offset, -BOX / 2, BOX / 2), -BOX / 2);
       EXPECT_LT((start.linear() * supports.start_local - face).norm(), point_error);
       EXPECT_LT((end.linear() * supports.end_local - face).norm(), point_error);
     }

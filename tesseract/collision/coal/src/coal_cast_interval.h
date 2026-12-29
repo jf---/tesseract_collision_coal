@@ -39,8 +39,11 @@ inline std::optional<double> translationTime(const coal::ShapeBase& shape,
 
   double first = 0;
   double last = 1;
+  // Projecting travel onto a local axis takes a three-term dot product.
+  // Do not divide by its roundoff on a parallel slab (e.g. cos(pi/2)).
+  const double axis_roundoff = 4 * std::numeric_limits<double>::epsilon() * travel;
   const auto clip = [&](double position, double displacement, double half) {
-    if (displacement == 0)
+    if (std::abs(displacement) <= axis_roundoff)
       return;
     const double a = (position - half) / displacement;
     const double b = (position + half) / displacement;
